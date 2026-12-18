@@ -31,7 +31,10 @@ SETTINGS = {"partition": PARTITION, "time": "0-00:20:00", "poll_seconds": 10}
 
 def results(simulation: "imod.mf6.Modflow6Simulation") -> tuple[np.ndarray, np.ndarray]:
     head = simulation.open_head().isel(time=-1).compute()
-    conc = simulation.open_concentration().isel(time=-1).compute()
+    conc = simulation.open_concentration()
+    if isinstance(conc, xr.Dataset):  # a split simulation: one variable per species
+        conc = conc[list(conc.data_vars)[0]]
+    conc = conc.isel(time=-1).compute()
     return np.asarray(head), np.asarray(conc)
 
 

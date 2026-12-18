@@ -151,3 +151,9 @@ Development
     pixi run format
     pixi run lint
     pixi run mypy_lint
+
+License
+-------
+
+Copyright (c) 2026 Deltares. All rights reserved. For internal use within Deltares
+only; see ``LICENSE``.

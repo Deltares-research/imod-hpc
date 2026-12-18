@@ -8,11 +8,13 @@ dynamic = ["version"]
 requires-python = ">=3.11"
 description = "Run MODFLOW 6 simulations made with iMOD Python on a Slurm cluster"
 readme = "README.rst"
+license = { text = "Proprietary" }
 keywords = ["imod", "modflow", "slurm", "hpc", "groundwater modeling"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Hydrology",
+    "License :: Other/Proprietary License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
