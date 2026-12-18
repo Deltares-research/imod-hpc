@@ -2,7 +2,7 @@
 Tests on a real Slurm cluster. Skipped unless ``IMOD_HPC_TEST_DIR`` is set to a folder
 on a drive the cluster can see, for example::
 
-    set IMOD_HPC_TEST_DIR=P:/11210255-005-wp4chloride/imod-hpc-test
+    set IMOD_HPC_TEST_DIR=P:/<your-project>/imod-hpc-test
     pixi run pytest imod_hpc/tests/test_cluster.py -v
 
 The jobs run in the ``test`` partition (override with ``IMOD_HPC_TEST_PARTITION``).

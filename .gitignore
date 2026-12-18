@@ -9,3 +9,12 @@ build/
 .imod-hpc/
 docs/_build/
 docs/generated/
+
+# Local settings and secrets: never commit
+imod-hpc.toml
+.imod-hpc.toml
+*.token
+*_token
+.env
+*.pem
+id_*
