@@ -4,7 +4,8 @@ How-tos
 Two complete examples, with the scripts in the ``examples`` folder of the
 repository. Both build the same model: flow and chloride transport in a coastal
 box, with a conductivity field on a fine grid (25 m, standing in for GeoTOP or
-REGIS) upscaled to model cells of 100 m with xugrid.
+REGIS) upscaled to model cells of 100 m with xugrid. How-to 3 follows the jobs of
+either while they wait and run.
 
 =====================================  ================================================
 script                                 what it does
@@ -117,3 +118,118 @@ Variations:
   second Python job after the run (``submit_python(..., after=run)``).
 * **More cores or memory for the build.** ``cores=44, memory_gb=300``: the build
   runs on one node, so at most one node's cores and memory.
+
+
+How-to 3: watch your jobs
+-------------------------
+
+Jobs can wait in the queue for hours and run for days, and they do not need the
+laptop that submitted them. ``imod-hpc watch`` shows all your jobs on one screen
+that refreshes by itself: why a pending job waits and when it is expected to start,
+how far a running MODFLOW 6 run is, and the error of a job that failed. It reads the
+queue; it does not change anything, and stopping it leaves the jobs alone.
+
+Start it
+~~~~~~~~
+
+* **Double-click** ``scripts\imod-hpc-watch.bat`` in the imod-hpc repository. It
+  opens a window of its own; put a shortcut to it on the desktop.
+* **From a terminal** in an environment with imod-hpc:
+
+  .. code-block:: console
+
+      imod-hpc watch --window          a new window (Windows)
+      imod-hpc watch                   in this terminal
+
+* **From Python:** ``imod_hpc.watch.watch()``.
+
+Stop it with Ctrl-C, or by closing the window. The jobs go on.
+
+What you see
+~~~~~~~~~~~~
+
+.. code-block:: text
+
+    imod-hpc watch  2026-12-19 08:12:30, every 30 s
+    Ctrl-C stops watching; the jobs go on.
+
+      316572  imodhpc_build                 PENDING     16vcpu, 16 cores
+              waiting  Priority, expected start 2026-12-19 09:40
+
+      316571  imodhpc_run                   RUNNING     44vcpu, 16 cores
+              time     1:52:10 of 6:00:00 (31%)
+              progress 37% (148 of 400 time steps), about 3:11 to go
+              |     Solving:  Stress period:    15    Time step:     9
+
+    Changes:
+      07:58 316571 PENDING -> RUNNING
+
+One block per job: job id, name, state, partition and cores, then
+
+``waiting``
+    For a pending job: Slurm's reason and the expected start. ``Priority``: jobs
+    ahead of yours; ``Resources``: no free node yet (on HAL8 nodes are started on
+    demand, which takes minutes); ``Dependency``: it waits for the job it was
+    chained to (``after=``). The expected start is Slurm's estimate and moves as
+    other jobs finish early or are submitted.
+``time``
+    Time used of the time limit. For a job that is no MODFLOW 6 run, such as a
+    Python build, this share is the only measure of progress.
+``progress``
+    For a MODFLOW 6 run: the time steps done of all time steps, read from the
+    simulation listing (``mfsim.lst``, or ``mfsim.p0.lst`` of a parallel run),
+    which MODFLOW writes as it goes. The time to go assumes the pace so far. If
+    that is beyond the time limit, the line ends with ``MORE than the time limit``.
+``|``
+    The last line of the job log: the last thing the job printed. Of a job that
+    failed, the last 6 lines, which normally hold the error.
+
+Jobs stay on the screen when they are over, with their final state (COMPLETED,
+FAILED, TIMEOUT, CANCELLED). Jobs you submit while watching appear by themselves.
+``Changes`` lists the latest changes of state with their time.
+
+Choose what to watch
+~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: console
+
+    imod-hpc watch 316571 316572       only these jobs
+    imod-hpc watch --interval 60       refresh every minute (default [wait] poll_seconds)
+    imod-hpc watch -n 5                the last 5 lines of each log
+    imod-hpc watch --until-done        stop when all watched jobs are over
+    imod-hpc --profile hal9 watch      the jobs of another profile
+
+Each refresh asks the cluster once for the whole queue, and once more for each job
+that left it, and reads the end of the log and listing files on the shared drive.
+A refresh every 30 s or more is fine for days.
+
+When something is wrong
+~~~~~~~~~~~~~~~~~~~~~~~
+
+**A job FAILED.** The last lines of its log are on the screen. The whole log:
+
+.. code-block:: console
+
+    imod-hpc log 316571 -n 0
+    imod-hpc status 316571            state, time, progress and the end of the log
+
+The log is ``<job name>-<job id>.out`` in the run folder (in ``.imod-hpc`` for a
+Python job). See :doc:`troubleshooting` for common errors.
+
+**MORE than the time limit.** At its pace so far the run will be killed at its time
+limit (TIMEOUT). Slurm does not let you extend a running job (on HAL8 the
+servicedesk can). Let it run: a Python session that waits for the job
+(``job.wait()``, ``imod_hpc.run``) submits it again with a longer time
+(``[wait] resubmit``); otherwise submit it again yourself with ``time="auto"`` or a
+longer time. The pace of the first time steps is often not that of the rest, so
+watch it a while before you act.
+
+**A pending job never starts.** ``DependencyNeverSatisfied``: the job it waits for
+failed, so it will wait forever; cancel it (``imod-hpc cancel <job id>``).
+
+**No progress line.** The job is no MODFLOW 6 run in its folder (a Python job that
+runs MODFLOW in a subfolder has none), or the listing has no time step yet. The
+``time`` line still shows the share of the time limit used.
+
+**No log line.** The job has not printed anything yet, or prints in blocks: in a
+Python job use ``print(..., flush=True)`` or ``python -u``.
