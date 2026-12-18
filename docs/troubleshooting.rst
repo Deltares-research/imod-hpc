@@ -79,7 +79,9 @@ model folder.
 **The job stays PENDING**
     The cluster is busy, or a node is being started (minutes). ``imod-hpc status
     <job id>`` shows the reason and Slurm's expected start; ``imod-hpc status`` the
-    reason of all your jobs in the last column. ``(Dependency)`` means it waits for the job
+    reason of all your jobs in the last column. ``Priority`` (others are ahead) and
+    ``Resources`` (first in line, waiting for free nodes) are explained in
+    :doc:`howto`, "Why a job waits". ``(Dependency)`` means it waits for the job
     it was chained to.
 
 Other

@@ -167,11 +167,9 @@ What you see
 One block per job: job id, name, state, partition and cores, then
 
 ``waiting``
-    For a pending job: Slurm's reason and the expected start. ``Priority``: jobs
-    ahead of yours; ``Resources``: no free node yet (on HAL8 nodes are started on
-    demand, which takes minutes); ``Dependency``: it waits for the job it was
-    chained to (``after=``). The expected start is Slurm's estimate and moves as
-    other jobs finish early or are submitted.
+    For a pending job: Slurm's reason (see `Why a job waits`_) and the expected
+    start. The expected start is Slurm's estimate and moves as other jobs finish
+    early or are submitted.
 ``time``
     Time used of the time limit. For a job that is no MODFLOW 6 run, such as a
     Python build, this share is the only measure of progress.
@@ -187,6 +185,49 @@ One block per job: job id, name, state, partition and cores, then
 Jobs stay on the screen when they are over, with their final state (COMPLETED,
 FAILED, TIMEOUT, CANCELLED). Jobs you submit while watching appear by themselves.
 ``Changes`` lists the latest changes of state with their time.
+
+Why a job waits
+~~~~~~~~~~~~~~~
+
+Slurm keeps one queue per partition, ordered by priority, and gives the reason a
+pending job does not start yet:
+
+``Resources``
+    Your job is **first in line**: nothing ahead of it, but not enough free cores
+    or memory in its partition. It starts as soon as running jobs end, or, on HAL8,
+    when a new node is up (nodes are started on demand, which takes minutes).
+``Priority``
+    **Other jobs are ahead** of yours in the queue and go first. Your job moves up
+    as they start; when it is first, the reason becomes ``Resources``.
+``Dependency``
+    It waits for the job it was chained to (``after=``).
+``DependencyNeverSatisfied``
+    The job it waited for failed: it will never start (see below).
+
+The priority of a job is a sum of weighted factors. On HAL8 (settings of
+2026-12-18, ``scontrol show config``):
+
+==================  ======  ==================================================
+factor              weight  higher when
+==================  ======  ==================================================
+fair share          10000   you (your account) used little of the cluster lately;
+                            past use counts half after 5 days
+age                 1000    the job waited longer
+job size            1000    the job asks for more cores
+partition, QOS      1000    each: set by the administrators
+==================  ======  ==================================================
+
+So after a week of many large runs your new jobs come after those of colleagues
+who ran little, and the longer a job waits, the higher it gets. ``sprio -j <job
+id>`` on the cluster shows the factors of a pending job, ``sshare`` your fair
+share.
+
+Lower in the queue does not always mean later: the scheduler **backfills**. A job
+further back starts early if it fits on free nodes without delaying the start of
+any job ahead of it. Whether it fits depends on its time limit, so a job with a
+**realistic time limit** (``time="auto"``, :doc:`time`) slips into gaps that a job
+asking for days never fits in. Fewer cores, or a partition with free nodes, can
+help in the same way.
 
 Choose what to watch
 ~~~~~~~~~~~~~~~~~~~~
