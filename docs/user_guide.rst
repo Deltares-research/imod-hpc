@@ -128,6 +128,8 @@ Command line
     imod-hpc command "<shell command>" --folder <folder> [--cpus N] [--module NAME]
     imod-hpc status [job id] [--all] [-n LINES]  the queue, or one job in detail
     imod-hpc log <job id> [-n LINES] [--follow]  the job log; --follow as it grows
+    imod-hpc watch [job id ...] [--window]       all your jobs, refreshing; --window
+                                                 in a new window (Windows)
     imod-hpc cancel <job id>
     imod-hpc config                              the settings in force, and their files
     imod-hpc profiles                            the available profiles

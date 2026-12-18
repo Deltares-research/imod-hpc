@@ -87,6 +87,12 @@ class FakeCluster(Cluster):
             name = found.group(1) if found else "job"
             self.submitted[str(self.next_id)] = (name, workdir)
             return f"{self.next_id}\n"
+        if "%i|" in command:  # the queue of this user
+            return "".join(
+                f"{job}|{self._details(job, False)}"
+                for job in self.submitted
+                if self._details(job, False)
+            )
         if "%Z" in command or "WorkDir" in command:
             return self._details(job_id, command.startswith("sacct"))
         if command.startswith("sacct") and "State" in command:

@@ -26,6 +26,28 @@ FINAL_STATES = {
 }
 
 
+_KEYS = ("name", "state", "partition", "nodes", "cores", "elapsed", "limit")
+_KEYS += ("workdir", "reason", "start")
+_SQUEUE = "%j|%T|%P|%D|%C|%M|%l|%Z|%r|%S"
+_SACCT = "JobName,State,Partition,NNodes,NCPUS,Elapsed,Timelimit,WorkDir,Start"
+
+
+def _details(lines: list[str]) -> dict[str, str]:
+    """Parse the first line of squeue or sacct output in the order of _KEYS."""
+    if not lines:
+        return {}
+    values = lines[0].split("|")
+    if len(values) != len(_KEYS):
+        return {}
+    found = dict(zip(_KEYS, (value.strip() for value in values), strict=True))
+    # sacct: "CANCELLED by 1234", "COMPLETED+"
+    found["state"] = (found["state"].split() or [""])[0].rstrip("+")
+    for key in ("reason", "start"):
+        if found[key] in ("None", "N/A", "Unknown"):
+            found[key] = ""
+    return found
+
+
 class SlurmError(RuntimeError):
     pass
 
@@ -148,30 +170,32 @@ class Cluster:
             a pending job waits) and ``start`` (expected or actual start); empty
             if the cluster does not know the job.
         """
-        keys = ("name", "state", "partition", "nodes", "cores", "elapsed", "limit")
-        keys += ("workdir", "reason", "start")
-        fmt = "%j|%T|%P|%D|%C|%M|%l|%Z|%r|%S"
-        out = self.run(f"squeue -h -j {job_id} -o '{fmt}'", check=False).strip()
-        if not out:
-            # A job that is over waits for nothing: no reason.
-            fields = "JobName,State,Partition,NNodes,NCPUS,Elapsed,Timelimit"
-            fields += ",WorkDir,Start"
-            out = self.run(f"sacct -j {job_id} -X -n -P -o {fields}", check=False)
-            out = "\n".join(
-                f"{line.rsplit('|', 1)[0]}||{line.rsplit('|', 1)[-1]}"
-                for line in out.strip().splitlines()
-            )
-        if not out:
-            return {}
-        values = out.splitlines()[0].split("|")
-        if len(values) != len(keys):
-            return {}
-        found = dict(zip(keys, (value.strip() for value in values), strict=True))
-        # sacct: "CANCELLED by 1234", "COMPLETED+"
-        found["state"] = (found["state"].split() or [""])[0].rstrip("+")
-        for key in ("reason", "start"):
-            if found[key] in ("None", "N/A", "Unknown"):
-                found[key] = ""
+        out = self.run(f"squeue -h -j {job_id} -o '{_SQUEUE}'", check=False)
+        found = _details(out.strip().splitlines()[:1])
+        if found:
+            return found
+        # A job that is over waits for nothing: no reason.
+        out = self.run(f"sacct -j {job_id} -X -n -P -o {_SACCT}", check=False)
+        lines = [
+            f"{line.rsplit('|', 1)[0]}||{line.rsplit('|', 1)[-1]}"
+            for line in out.strip().splitlines()[:1]
+        ]
+        return _details(lines)
+
+    def queued(self) -> dict[str, dict[str, str]]:
+        """
+        Return the details of this user's jobs in the queue, by job id, as
+        :meth:`details`, in one call.
+        """
+        out = self.run(
+            f"squeue -h -u {self.config.user} -o '%i|{_SQUEUE}'", check=False
+        )
+        found = {}
+        for line in out.strip().splitlines():
+            job_id, _, rest = line.partition("|")
+            details = _details([rest])
+            if details:
+                found[job_id.strip()] = details
         return found
 
     def partitions(self, refresh: bool = False) -> list[Partition]:

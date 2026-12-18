@@ -227,6 +227,10 @@ Step 9: follow your job
   used of the time limit; how many time steps of the MODFLOW run are done, and
   about how long it still takes; the last lines of the job log.
 * ``imod-hpc status``: all your jobs in the queue.
+* ``imod-hpc watch --window`` (or double-click ``scripts\imod-hpc-watch.bat`` of the
+  repository): a window that refreshes every ``[wait] poll_seconds``, with why each
+  pending job waits and when it is expected to start, and the progress and last
+  log line of each running job.
 * The job log ``imodhpc_<folder>-<job id>.out`` in the model folder: what the job
   printed, including the MODFLOW output. ``job.log()`` shows its last lines,
   ``imod-hpc log <job id> --follow`` (or ``job.follow()``) prints it as it grows.

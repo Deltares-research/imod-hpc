@@ -17,6 +17,7 @@ Submitting and following jobs
    dependency
    Job
    JobFailed
+   watch.watch
 
 Building on the cluster: Python jobs
 ------------------------------------

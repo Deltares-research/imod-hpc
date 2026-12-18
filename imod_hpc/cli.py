@@ -135,6 +135,28 @@ def main(argv: list[str] | None = None) -> int:
         "-n", "--lines", type=int, default=10, help="lines of the log (default 10)"
     )
     p.add_argument("--config")
+    p = sub.add_parser(
+        "watch",
+        help="a screen that refreshes: why pending jobs wait, how far running ones are",
+    )
+    p.add_argument("job_ids", nargs="*", help="default: all your jobs in the queue")
+    p.add_argument(
+        "--interval", type=float, help="seconds between refreshes ([wait] poll_seconds)"
+    )
+    p.add_argument(
+        "-n", "--lines", type=int, default=1, help="last lines of each log (default 1)"
+    )
+    p.add_argument(
+        "--until-done",
+        dest="until_done",
+        action="store_true",
+        help="stop when all watched jobs are over",
+    )
+    p.add_argument("--window", action="store_true", help="in a new window (Windows)")
+    p.add_argument(
+        "--keep-open", dest="keep_open", action="store_true", help=argparse.SUPPRESS
+    )
+    p.add_argument("--config")
     p = sub.add_parser("log", help="the log of a job")
     p.add_argument("job_id")
     p.add_argument(
@@ -173,6 +195,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(report)
         return 0 if report.ok else 1
+
+    if args.command == "watch":
+        return _watch(args, argv, Cluster(config))
 
     cluster = Cluster(config)
     if args.command == "estimate":
@@ -261,6 +286,34 @@ def main(argv: list[str] | None = None) -> int:
         except JobFailed as error:
             print(error, file=sys.stderr)
             return 1
+    return 0
+
+
+def _watch(args: argparse.Namespace, argv: list[str] | None, cluster: Cluster) -> int:
+    from imod_hpc.watch import open_window, watch
+
+    if args.window:
+        arguments = sys.argv[1:] if argv is None else argv
+        open_window([arg for arg in arguments if arg != "--window"])
+        return 0
+    try:
+        watch(
+            args.job_ids or None,
+            interval=args.interval,
+            cluster=cluster,
+            lines=args.lines,
+            until_done=args.until_done,
+        )
+    except KeyboardInterrupt:
+        return 0
+    except Exception as error:
+        if not args.keep_open:
+            raise
+        print(f"\nimod-hpc watch stopped: {error!r}", file=sys.stderr)
+        input("Press Enter to close this window.")
+        return 1
+    if args.keep_open:
+        input("\nAll jobs are over. Press Enter to close this window.")
     return 0
 
 

@@ -6,6 +6,7 @@ import pytest
 
 import imod_hpc
 from imod_hpc import cli, jobs
+from imod_hpc import watch as watch_module
 from imod_hpc.tests.fakes import FakeCluster, write_simulation
 
 MFSIM = "begin timing\n  tdis6 sim.tdis\nend timing\nbegin models\n  gwf6 gwf.nam flow\nend models\n"
@@ -160,3 +161,57 @@ def test_cli_status_and_log(shared, capsys, monkeypatch):
     assert cli.main(["log", "999"]) == 1
     assert cli.main(["status", "999"]) == 0
     assert "does not know job 999" in capsys.readouterr().out
+
+
+def test_watch(shared, capsys, monkeypatch):
+    cluster = FakeCluster()
+    a = imod_hpc.submit(_simulation(shared / "a"), cluster=cluster)
+    b = imod_hpc.submit(write_simulation(shared / "b"), cluster=cluster)
+    cluster.states.update({a.id: "RUNNING", b.id: "PENDING"})
+    cluster.reasons[b.id] = "Priority"
+    a.log_path.write_text(SOLVING.format(2, 4))
+    steps = iter([{a.id: "COMPLETED", b.id: "RUNNING"}, {b.id: "COMPLETED"}])
+    monkeypatch.setattr(
+        watch_module.time, "sleep", lambda s: cluster.states.update(next(steps))
+    )
+    watch_module.watch(cluster=cluster, until_done=True, clear=False, interval=1)
+    screens = capsys.readouterr().out.split("imod-hpc watch  ")[1:]
+    assert len(screens) == 3
+    assert "Priority, expected start 2026-12-18 15:00" in screens[0]
+    assert "progress 40% (4 of 10 time steps), about 0:45 to go" in screens[0]
+    assert "|     Solving:  Stress period:     2" in screens[0]  # last line of the log
+    assert f"{b.id} PENDING -> RUNNING" in screens[1]
+    assert f"{a.id} RUNNING -> COMPLETED" in screens[1]
+    assert f"{b.id} RUNNING -> COMPLETED" in screens[2]
+
+
+def test_watch_given_and_unknown_jobs(shared, capsys):
+    cluster = FakeCluster()
+    a = imod_hpc.submit(write_simulation(shared / "a"), cluster=cluster)
+    imod_hpc.submit(write_simulation(shared / "b"), cluster=cluster)
+    watch_module.watch([a.id, "999"], cluster=cluster, until_done=True, clear=False)
+    out = capsys.readouterr().out
+    assert f"{a.id}  imodhpc_a" in out and "imodhpc_b" not in out
+    assert "999  (unknown to the cluster)" in out
+
+
+def test_watch_window(shared, monkeypatch):
+    started = []
+    monkeypatch.setattr(watch_module.os, "name", "nt")
+    monkeypatch.setattr(
+        watch_module.subprocess, "Popen", lambda args, **kw: started.append(args)
+    )
+    monkeypatch.setattr(
+        watch_module.subprocess, "CREATE_NEW_CONSOLE", 16, raising=False
+    )
+    assert cli.main(["--profile", "hal8", "watch", "--window", "--interval", "5"]) == 0
+    assert started[0][1:] == [
+        "-m",
+        "imod_hpc.cli",
+        "--profile",
+        "hal8",
+        "watch",
+        "--interval",
+        "5",
+        "--keep-open",
+    ]

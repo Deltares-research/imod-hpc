@@ -295,9 +295,19 @@ class Job:
         The run folder comes from Slurm and must be on a drive this machine sees.
         """
         runner = _cluster(cluster, {})
-        details = runner.details(job_id)
+        return cls.from_details(job_id, runner.details(job_id), runner)
+
+    @classmethod
+    def from_details(
+        cls, job_id: str, details: dict[str, str], cluster: Cluster
+    ) -> "Job":
+        """
+        Return the Job of a job id from its :meth:`Cluster.details`, without
+        asking the cluster again.
+        """
         if not details:
             raise ValueError(f"The cluster does not know job {job_id}")
+        runner = cluster
         remote = PurePosixPath(details["workdir"])
         if runner.executor == "local":
             local = Path(details["workdir"])
@@ -309,7 +319,7 @@ class Job:
                 "sees ([paths] mounts)"
             )
         name = details["name"]
-        logs = sorted(local.glob(f"*{job_id}.out")) if local.is_dir() else []
+        logs = sorted(local.glob(f"*-{job_id}.out")) if local.is_dir() else []
         if logs:
             log_name = logs[0].name[: -len(f"{job_id}.out")] + "%j.out"
         else:

@@ -39,4 +39,7 @@ First version, tested on the Deltares compute facility (HAL8) on 2026-12-18.
   the log; ``imod-hpc log <job id> --follow``, :meth:`imod_hpc.Job.follow` and
   ``wait(follow=True)`` print the log as it grows; ``wait()`` prints the progress;
   :meth:`imod_hpc.Job.from_id` picks up a job of an earlier session.
+* Watch your jobs on a screen that refreshes: ``imod-hpc watch``, in a window of
+  its own with ``--window`` or ``scripts\imod-hpc-watch.bat``
+  (:func:`imod_hpc.watch.watch`).
 * Roadmap: SURF Snellius, Azure and other clusters (:doc:`roadmap`).
