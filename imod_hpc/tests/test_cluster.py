@@ -182,3 +182,58 @@ def test_timeout_resubmit(root):
     assert [state for _, state, _ in job.history] == ["TIMEOUT"]
     assert job.history[0][2] == "0-00:01:00"
     assert imod_hpc.partitions.time_in_days(job.time_limit) * 24 * 60 > 1.5
+
+
+BUILD_PIXI = """[workspace]
+name = "imodhpc-build-test"
+channels = ["conda-forge"]
+platforms = ["win-64", "linux-64"]
+
+[dependencies]
+python = "3.12.*"
+flopy = "*"
+"""
+
+BUILD_SCRIPT = """import os
+import sys
+from pathlib import Path
+
+import flopy
+
+folder = Path(sys.argv[1])
+print("build:", os.environ["IMOD_HPC_CORES"], os.environ["DASK_NUM_WORKERS"], folder)
+simulation = flopy.mf6.MFSimulation(sim_name="tiny", sim_ws=str(folder))
+flopy.mf6.ModflowTdis(simulation)
+flopy.mf6.ModflowIms(simulation)
+gwf = flopy.mf6.ModflowGwf(simulation, modelname="tiny")
+flopy.mf6.ModflowGwfdis(gwf, nlay=1, nrow=3, ncol=3, top=0.0, botm=-10.0)
+flopy.mf6.ModflowGwfnpf(gwf, k=10.0)
+flopy.mf6.ModflowGwfic(gwf, strt=0.0)
+flopy.mf6.ModflowGwfchd(gwf, stress_period_data=[[(0, 0, 0), 1.0], [(0, 2, 2), 0.0]])
+flopy.mf6.ModflowGwfoc(gwf, head_filerecord="tiny.hds", saverecord=[("HEAD", "ALL")])
+simulation.write_simulation(silent=True)
+"""
+
+
+def test_build_then_run(root):
+    """Build a model in a Python job (pixi environment of a project), then run it."""
+    import subprocess
+
+    if shutil.which("pixi") is None:
+        pytest.skip("needs pixi on this machine to lock the test project")
+    project = root / "build_project"
+    project.mkdir()
+    (project / "pixi.toml").write_text(BUILD_PIXI)
+    (project / "build.py").write_text(BUILD_SCRIPT)
+    subprocess.run(["pixi", "lock"], cwd=project, check=True)
+    run_folder = root / "built"
+    build = imod_hpc.submit_python(
+        project / "build.py", run_folder, cores=2, **{**SETTINGS, "time": "0-00:25:00"}
+    )
+    run = imod_hpc.submit(run_folder, after=build, ntasks=1, **SETTINGS)
+    run.wait()
+    assert build.ok
+    assert "build: 2 2 /p" in build.log(None).replace("\\", "/")
+    assert (run_folder / "tiny.hds").is_file()
+    # The cluster installs the environment outside the project.
+    assert not (project / ".pixi" / "envs").exists()

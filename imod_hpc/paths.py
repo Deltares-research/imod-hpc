@@ -4,6 +4,7 @@ Translate between local paths and cluster paths of a shared drive.
 On Deltares workstations ``P:\\project\\run`` is ``/p/project/run`` on the cluster.
 """
 
+import os
 from pathlib import Path, PurePosixPath
 
 
@@ -18,6 +19,16 @@ def _mount_pairs(mounts: dict[str, str]) -> list[tuple[str, str]]:
     ]
     # Longest prefix first, so that nested mounts win.
     return sorted(pairs, key=lambda pair: -len(pair[0]))
+
+
+def _mounted(text: str, mounts: dict[str, str]) -> str | None:
+    """Return the cluster path of an absolute local path, None if not in a mount."""
+    text = _normalize(text)
+    for local, remote in _mount_pairs(mounts):
+        if (text + "/").lower().startswith(local.lower()):
+            rest = text[len(local) :] if len(text) >= len(local) else ""
+            return remote + rest
+    return None
 
 
 def to_remote(path: str | Path, mounts: dict[str, str]) -> PurePosixPath | None:
@@ -40,11 +51,8 @@ def to_remote(path: str | Path, mounts: dict[str, str]) -> PurePosixPath | None:
     text = _normalize(path)
     if not text.startswith("/"):
         text = _normalize(Path(path).absolute())
-    for local, remote in _mount_pairs(mounts):
-        if (text + "/").lower().startswith(local.lower()):
-            rest = text[len(local) :] if len(text) >= len(local) else ""
-            return PurePosixPath(remote + rest)
-    return None
+    found = _mounted(text, mounts)
+    return PurePosixPath(found) if found is not None else None
 
 
 def to_local(path: str | PurePosixPath, mounts: dict[str, str]) -> Path | None:
@@ -70,3 +78,37 @@ def to_local(path: str | PurePosixPath, mounts: dict[str, str]) -> Path | None:
             rest = text[len(remote) :] if len(text) >= len(remote) else ""
             return Path(local + rest)
     return None
+
+
+def path(path: str | Path, mounts: dict[str, str] | None = None) -> Path:
+    """
+    Return a path as seen from the machine the code runs on.
+
+    Use it in a script that runs on the workstation and on the cluster (see
+    :func:`imod_hpc.submit_python`): on the cluster ``P:/project/data.nc`` becomes
+    ``/p/project/data.nc``; on Windows, and for paths outside a mount, the path
+    is returned unchanged.
+
+    Parameters
+    ----------
+    path : str or Path
+    mounts : dict of str to str, optional
+        Local prefix to cluster prefix; defaults to ``[paths] mounts`` of the
+        settings.
+
+    Returns
+    -------
+    Path
+
+    Examples
+    --------
+    >>> heads = imod.idf.open(imod_hpc.path("P:/project/heads/*.idf"))
+    """
+    if os.name == "nt":
+        return Path(path)
+    if mounts is None:
+        from imod_hpc.config import load_config
+
+        mounts = load_config().paths["mounts"]
+    found = _mounted(str(path), mounts)
+    return Path(found) if found is not None else Path(path)

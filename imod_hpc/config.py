@@ -79,6 +79,17 @@ DEFAULTS: dict[str, Any] = {
         "setup": [],  # extra shell lines before the run
         "job_name": "",  # empty: imodhpc_<folder name>
     },
+    "python": {
+        # Python jobs (imod_hpc.submit_python) run in the pixi environment of the
+        # project, installed on the cluster from its pixi.lock.
+        "pixi": "pixi",  # the pixi command on the cluster
+        # Where the cluster installs the environments: outside the project, so
+        # they do not mix with the environment of the workstation in .pixi/.
+        # $HOME is the home folder on the cluster.
+        "environments": "$HOME/.imod-hpc/envs",
+        "cores": 16,  # default cores of a Python job: one 16vcpu node
+        "modules": [],  # modules to load, for example ["gdal/*"]
+    },
     "wait": {
         "poll_seconds": 30,
         "cancel_on_interrupt": True,  # Ctrl-C while waiting cancels the job
@@ -121,7 +132,7 @@ class Config:
     Parameters
     ----------
     data : dict
-        Sections "cluster", "paths", "job" and "wait", and optionally
+        Sections "cluster", "paths", "job", "python" and "wait", and optionally
         "partitions". Defaults to :data:`DEFAULTS`.
     sources : list of str
         The settings files that were read.
@@ -146,6 +157,10 @@ class Config:
     @property
     def wait(self) -> dict[str, Any]:
         return self.data["wait"]
+
+    @property
+    def python(self) -> dict[str, Any]:
+        return self.data["python"]
 
     @property
     def user(self) -> str:

@@ -147,7 +147,19 @@ Other work on a compute node
 ----------------------------
 
 Preprocessing, postprocessing or a whole Python workflow, too heavy for your laptop
-and not allowed on the login node:
+and not allowed on the login node. A Python script, such as a model build, runs in
+your project's pixi environment with :func:`imod_hpc.submit_python`; see
+:doc:`build`:
+
+.. code-block:: python
+
+    build = imod_hpc.submit_python(
+        "P:/11200000-project/code/src/build.py", "P:/11200000-project/runs/base",
+        cores=44, time="0-03:00:00",
+    )
+    imod_hpc.submit("P:/11200000-project/runs/base", after=build, ntasks=16)
+
+Any shell command:
 
 .. code-block:: python
 

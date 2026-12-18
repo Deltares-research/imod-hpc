@@ -178,6 +178,22 @@ def test_chain_repaired(shared: Path) -> None:
     )
 
 
+def test_wait_gives_up_after_failed_dependency(shared: Path) -> None:
+    cluster = FakeCluster(load_config(time="0-02:00:00", partition="4vcpu"))
+    first = _timed_out(shared, cluster)
+    second = imod_hpc.submit(first.local_dir, after=first, cluster=cluster)
+    cluster.states[first.id] = "FAILED"
+    cluster.states[second.id] = "PENDING"
+    cluster.reasons[second.id] = "DependencyNeverSatisfied"
+    with pytest.raises(imod_hpc.JobFailed, match="can never start"):
+        second.wait(poll_seconds=0.01)
+    assert f"scancel {second.id}" in cluster.commands
+    assert second.state() == "CANCELLED"
+    second._final_state = None
+    cluster.states[second.id] = "PENDING"
+    assert second.wait(poll_seconds=0.01, check=False, verbose=False) is second
+
+
 def test_load() -> None:
     load = FakeCluster().load()
     assert load["16vcpu"] == {"idle_cores": 0, "total_cores": 688, "pending": 2}

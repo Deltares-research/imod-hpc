@@ -16,6 +16,7 @@ from imod_hpc import __version__
 from imod_hpc.cluster import Cluster
 from imod_hpc.config import list_profiles, load_config
 from imod_hpc.jobs import JobFailed, submit, submit_command
+from imod_hpc.pythonjob import submit_python
 
 
 def _settings(args: argparse.Namespace) -> dict[str, Any]:
@@ -74,6 +75,29 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--module", action="append", default=[], help="module to load")
     _add_job_arguments(p)
     p = sub.add_parser(
+        "python",
+        help="run a Python script on a node, in the project's pixi environment",
+        description="Run a Python script on a compute node, for example a model "
+        "build, in the pixi environment of its project. Options come before the "
+        "script; everything after the script is passed to it. Paths on the shared "
+        "drive (P:/...) are passed as cluster paths.",
+    )
+    p.add_argument("--cores", type=int, help="cores on one node (default 16)")
+    p.add_argument("--project", help="pixi project (default: the script's)")
+    p.add_argument("-e", "--environment", help="pixi environment")
+    p.add_argument("--folder", help="folder to run in (default: the project)")
+    _add_job_arguments(p)
+    p.add_argument("script")
+    p.add_argument("script_args", nargs=argparse.REMAINDER)
+    p = sub.add_parser(
+        "check-script",
+        help="check a Python script for the cluster: what may fail, does it pay off",
+    )
+    p.add_argument("script")
+    p.add_argument("--project", help="pixi project (default: the script's)")
+    p.add_argument("--folder", help="folder it will run in (default: the project)")
+    p.add_argument("--config")
+    p = sub.add_parser(
         "estimate",
         help="estimate the run time and compare numbers of cores",
     )
@@ -118,6 +142,15 @@ def main(argv: list[str] | None = None) -> int:
         pprint.pprint(config.data, sort_dicts=False)
         return 0
 
+    if args.command == "check-script":
+        from imod_hpc.scriptcheck import check_script
+
+        report = check_script(
+            args.script, args.project, args.folder, config.paths["mounts"]
+        )
+        print(report)
+        return 0 if report.ok else 1
+
     cluster = Cluster(config)
     if args.command == "estimate":
         from imod_hpc.runtime import advise
@@ -148,7 +181,19 @@ def main(argv: list[str] | None = None) -> int:
         cluster.cancel(args.job_id)
         return 0
 
-    if args.command == "submit":
+    if args.command == "python":
+        job = submit_python(
+            args.script,
+            *args.script_args,
+            project=args.project,
+            environment=args.environment,
+            cores=args.cores,
+            folder=args.folder,
+            cluster=cluster,
+            after=args.after,
+            **_settings(args),
+        )
+    elif args.command == "submit":
         job = submit(
             Path(args.folder),
             ntasks=args.ntasks,

@@ -131,6 +131,22 @@ def _modules(cluster: Cluster) -> Result:
     return Result("modules (login node)", status, "\n".join(lines) + note)
 
 
+def _pixi(cluster: Cluster) -> Result:
+    pixi = cluster.config.python.get("pixi", "pixi")
+    try:
+        out = cluster.run(f"{pixi} --version", check=False).strip()
+    except (SlurmError, OSError) as error:
+        return Result("pixi (python jobs)", WARN, str(error))
+    if not out.lower().startswith("pixi"):
+        return Result(
+            "pixi (python jobs)",
+            WARN,
+            f"'{pixi} --version' gave: {out or 'nothing'}\nPython jobs "
+            "(submit_python) need pixi on the cluster: set [python] pixi.",
+        )
+    return Result("pixi (python jobs)", PASS, out)
+
+
 def _shared_drive(cluster: Cluster, folder: Path | None) -> Result:
     if cluster.executor == "local":
         return Result("shared drive", SKIP, "running on the cluster itself")
@@ -246,6 +262,7 @@ def check(
         return results
     results += _slurm(cluster)
     results.append(_modules(cluster))
+    results.append(_pixi(cluster))
     results.append(_shared_drive(cluster, folder_path))
     if submit:
         results.append(_submit(cluster, folder_path, partition))

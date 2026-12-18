@@ -28,6 +28,12 @@ mail_type = ""                  # e.g. "END,FAIL"
 sbatch_extra = []
 setup = []                      # extra shell lines before the run
 
+[python]                        # Python jobs (imod_hpc.submit_python), e.g. model builds
+pixi = "pixi"                   # the pixi command on the cluster
+environments = "$HOME/.imod-hpc/envs"   # environments on the cluster, outside the project
+cores = 16                      # default cores of a Python job, on one node
+modules = []                    # e.g. ["gdal/*"]
+
 [wait]
 poll_seconds = 30
 cancel_on_interrupt = true

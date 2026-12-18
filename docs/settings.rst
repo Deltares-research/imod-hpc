@@ -70,6 +70,17 @@ setting           default                   meaning
 ``job_name``      (empty)                   job name; default ``imodhpc_<folder>``
 ================  ========================  ============================================================
 
+``[python]``: Python jobs (:func:`imod_hpc.submit_python`, see :doc:`build`)
+
+================  ============================  ============================================================
+setting           default                       meaning
+================  ============================  ============================================================
+``pixi``          ``pixi``                      the pixi command on the cluster
+``environments``  ``$HOME/.imod-hpc/envs``      where the cluster installs project environments
+``cores``         ``16``                        default cores of a Python job (on one node)
+``modules``       ``[]``                        modules to load, for example ``["gdal/*"]``
+================  ============================  ============================================================
+
 ``[wait]``
 
 =======================  ========  ==============================================

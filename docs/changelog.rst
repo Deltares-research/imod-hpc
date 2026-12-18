@@ -24,3 +24,13 @@ First version, tested on the Deltares compute facility (HAL8) on 2026-12-18.
   HAL8 or on a reference run.
 * Jobs that run out of time are resubmitted with a longer time, from how far they
   got (``[wait] resubmit``); jobs waiting for them follow.
+* Python jobs: run a script, such as a model build, on a node in the project's pixi
+  environment (:func:`imod_hpc.submit_python`, ``imod-hpc python``), with
+  :func:`imod_hpc.path` for paths in the script; chain the MODFLOW 6 run after it
+  (:func:`imod_hpc.submit` accepts a folder the build will write). The health check
+  looks for pixi on the cluster.
+* Script check before a Python job (:func:`imod_hpc.check_script`,
+  ``imod-hpc check-script``): what may fail on the cluster, and whether it pays off.
+* Waiting for a job whose dependency failed stops: the job is cancelled and
+  :class:`imod_hpc.JobFailed` names the failed job (it used to wait forever).
+* Roadmap: SURF Snellius, Azure and other clusters (:doc:`roadmap`).

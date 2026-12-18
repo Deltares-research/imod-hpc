@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 
-def directory_of(simulation: Any) -> Path:
+def directory_of(simulation: Any, written: bool = True) -> Path:
     """
     Return the folder of a written MODFLOW 6 simulation.
 
@@ -16,6 +16,9 @@ def directory_of(simulation: Any) -> Path:
     simulation : str, Path, imod.mf6.Modflow6Simulation or flopy.mf6.MFSimulation
         The folder with mfsim.nam, or a simulation object that has been written:
         iMOD Python (``directory``) or FloPy (``sim_path``).
+    written : bool, optional
+        Require mfsim.nam in the folder. False for a simulation that a job
+        submitted before it will write.
 
     Returns
     -------
@@ -33,7 +36,7 @@ def directory_of(simulation: Any) -> Path:
             f"FloPy simulation that has been written, not {type(simulation).__name__}. "
             "An iMOD Python simulation needs simulation.write(directory) first."
         )
-    if not (directory / "mfsim.nam").is_file():
+    if written and not (directory / "mfsim.nam").is_file():
         raise FileNotFoundError(
             f"No mfsim.nam in {directory}: write the simulation before submitting it."
         )

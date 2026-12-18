@@ -18,6 +18,21 @@ Submitting and following jobs
    Job
    JobFailed
 
+Building on the cluster: Python jobs
+------------------------------------
+
+.. autosummary::
+   :toctree: generated/
+
+   submit_python
+   path
+   check_script
+   ScriptCheck
+   scriptcheck.Finding
+   pythonjob.find_manifest
+   pythonjob.check_project
+   pythonjob.python_commands
+
 Time and cores
 --------------
 

@@ -1,0 +1,18 @@
+# The example project. Copy this folder to the shared drive (P:) and run the
+# scripts from there; see "How-tos" in the imod-hpc documentation.
+[workspace]
+name = "imod-hpc-examples"
+channels = ["conda-forge"]
+# linux-64: the cluster installs this environment from pixi.lock
+platforms = ["win-64", "linux-64"]
+
+[dependencies]
+python = "3.12.*"
+imod = ">=1.0"
+xugrid = "*"
+dask = "*"
+netcdf4 = "*"
+
+[pypi-dependencies]
+# Only the scripts on the laptop use imod-hpc; build.py on the node does not.
+imod-hpc = { git = "https://github.com/Deltares-research/imod-hpc" }

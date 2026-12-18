@@ -336,12 +336,12 @@ class Job:
                     continue
                 if state in FINAL_STATES:
                     break
-                if (
-                    state == "PENDING"
-                    and resubmit
-                    and "DependencyNeverSatisfied" in self.cluster.reason(self.id)
+                if state == "PENDING" and "DependencyNeverSatisfied" in (
+                    self.cluster.reason(self.id)
                 ):
-                    self._repair(resubmit)
+                    if not (resubmit and self._repair(resubmit)):
+                        self._never_starts(check, verbose)
+                        return self
                 time.sleep(poll)
         except KeyboardInterrupt:
             if settings.get("cancel_on_interrupt", True):
@@ -355,6 +355,27 @@ class Job:
                 f"{self.log(40)}"
             )
         return self
+
+    def _never_starts(self, check: bool, verbose: bool) -> None:
+        """Cancel a job whose dependency failed; raise JobFailed if ``check``."""
+        parents = [
+            f"{p.id} ({p.name}) {p.state()}" if isinstance(p, Job) else str(p)
+            for p in self.after
+        ]
+        message = (
+            f"Job {self.id} ({self.name}) can never start: a job it waits for did not "
+            f"succeed ({', '.join(parents) or 'see squeue'}). Cancelled it."
+        )
+        self.cancel()
+        self._final_state = "CANCELLED"
+        if verbose:
+            print(f"imod-hpc: {message}", flush=True)
+        if check:
+            failed = [p for p in self.after if isinstance(p, Job) and not p.ok]
+            logs = "".join(
+                f"\nLog of job {p.id}, {p.log_path}:\n{p.log(20)}" for p in failed
+            )
+            raise JobFailed(message + logs)
 
     def fetch(self, remove_staging: bool = True) -> None:
         """
@@ -457,7 +478,7 @@ def prepare_folder(
 
 def _write_script(local_dir: Path, name: str, text: str) -> str:
     directory = local_dir / JOB_DIRECTORY
-    directory.mkdir(exist_ok=True)
+    directory.mkdir(parents=True, exist_ok=True)
     path = (
         directory / f"{jobscript.safe_name(name)}_{datetime.now():%Y%m%d_%H%M%S_%f}.sh"
     )
@@ -606,7 +627,9 @@ def submit(
     Parameters
     ----------
     simulation : imod.mf6.Modflow6Simulation, str or Path
-        A written simulation, or its folder.
+        A written simulation, or its folder. With ``after``, the folder may be
+        written by a job this one waits for, such as a build job
+        (:func:`imod_hpc.submit_python`); then give ``ntasks`` and a time.
     ntasks : int, optional
         MPI processes. Defaults to one per flow model in mfsim.nam, so a
         simulation split with :meth:`imod.mf6.Modflow6Simulation.split` runs in
@@ -634,9 +657,20 @@ def submit(
     >>> job.wait()
     >>> head = simulation.open_head()
     """
-    folder = mf6.directory_of(simulation)
+    folder = mf6.directory_of(simulation, written=after is None)
+    written = (folder / "mfsim.nam").is_file()
+    if not written and ntasks is None:
+        raise ValueError(
+            f"{folder} has no mfsim.nam yet: give ntasks, the number of MPI processes "
+            "(the number of partitions of a split simulation, else 1)."
+        )
     n = ntasks or mf6.n_processes(folder)
     runner = _cluster(cluster, settings)
+    if runner.config.job["time"] == "auto" and not written:
+        raise ValueError(
+            f'{folder} has no mfsim.nam yet, so time="auto" cannot estimate the run: '
+            "give a time."
+        )
     if runner.config.job["time"] == "auto":
         found = runtime.estimate(folder, n, runner.config.job.get("reference") or None)
         print(f"imod-hpc: {found}", flush=True)
