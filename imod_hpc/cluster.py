@@ -1,0 +1,183 @@
+"""
+Slurm commands, run over ssh from a workstation or directly on the cluster.
+"""
+
+import re
+import shlex
+import shutil
+import subprocess
+import warnings
+
+from imod_hpc.config import Config, load_config
+from imod_hpc.partitions import TEST, Partition, parse_sinfo, partitions_from_config
+
+# Slurm job states (sacct) that mean the job is over.
+FINAL_STATES = {
+    "BOOT_FAIL",
+    "CANCELLED",
+    "COMPLETED",
+    "DEADLINE",
+    "FAILED",
+    "NODE_FAIL",
+    "OUT_OF_MEMORY",
+    "PREEMPTED",
+    "REVOKED",
+    "TIMEOUT",
+}
+
+
+class SlurmError(RuntimeError):
+    pass
+
+
+class Cluster:
+    """
+    Runs Slurm commands on a cluster.
+
+    Parameters
+    ----------
+    config : Config, optional
+        Settings; defaults to :func:`imod_hpc.load_config`. With ``[cluster]
+        executor = "auto"`` the commands run locally if ``sbatch`` is on PATH (on
+        the cluster itself), otherwise over ssh.
+
+    Examples
+    --------
+    >>> cluster = Cluster()
+    >>> print(cluster.queue())
+    """
+
+    def __init__(self, config: Config | None = None) -> None:
+        self.config = config if config is not None else load_config()
+        executor = self.config.cluster.get("executor", "auto")
+        if executor == "auto":
+            executor = "local" if shutil.which("sbatch") else "ssh"
+        if executor not in ("local", "ssh"):
+            raise ValueError(
+                f"executor must be 'auto', 'local' or 'ssh', not {executor!r}"
+            )
+        self.executor = executor
+        self._partitions: list[Partition] | None = None
+
+    def __repr__(self) -> str:
+        where = "local" if self.executor == "local" else self.config.cluster["host"]
+        return f"Cluster({where!r})"
+
+    def _command(self, command: str) -> list[str]:
+        if self.executor == "local":
+            return ["bash", "-lc", command]
+        cluster = self.config.cluster
+        # A login shell, so that "module" and the Slurm commands are found.
+        return [
+            cluster.get("ssh", "ssh"),
+            *cluster.get("ssh_options", []),
+            f"{self.config.user}@{cluster['host']}",
+            "bash -lc " + shlex.quote(command),
+        ]
+
+    def run(self, command: str, check: bool = True, timeout: float | None = 120) -> str:
+        """
+        Run a shell command on the cluster's login node and return its output.
+
+        The login node is for managing jobs only: do not compute there.
+        """
+        result = subprocess.run(
+            self._command(command), capture_output=True, text=True, timeout=timeout
+        )
+        if check and result.returncode != 0:
+            message = result.stderr.strip() or result.stdout.strip()
+            raise SlurmError(f"{command!r} failed ({result.returncode}):\n{message}")
+        return result.stdout
+
+    def sbatch(
+        self,
+        script: str,
+        workdir: str,
+        dependency: str | None = None,
+        extra: list[str] | None = None,
+    ) -> str:
+        """
+        Submit a job script and return the job id.
+
+        Parameters
+        ----------
+        script : str
+            Cluster path of the job script.
+        workdir : str
+            Cluster path of the folder the job runs in.
+        dependency : str, optional
+            Slurm dependency, for example ``"afterok:1234"``.
+        extra : list of str, optional
+            Extra sbatch arguments.
+
+        Returns
+        -------
+        str
+        """
+        args = ["sbatch", "--parsable", f"--chdir={shlex.quote(workdir)}"]
+        if dependency:
+            args.append(f"--dependency={dependency}")
+        args += [shlex.quote(arg) for arg in extra or []]
+        args.append(shlex.quote(script))
+        lines = self.run(" ".join(args)).strip().splitlines()
+        if not lines:
+            raise SlurmError("sbatch returned no job id")
+        return lines[-1].split(";")[0].strip()
+
+    def state(self, job_id: str) -> str:
+        """
+        Return the Slurm state of a job: PENDING, RUNNING, COMPLETED, FAILED, ...
+        """
+        out = self.run(f"sacct -j {job_id} -X -n -P -o State", check=False).strip()
+        if out:
+            return out.splitlines()[0].split()[0].rstrip("+")
+        # Right after submission sacct may not know the job yet.
+        out = self.run(f"squeue -h -j {job_id} -o %T", check=False).strip()
+        return out.splitlines()[0] if out else "UNKNOWN"
+
+    def partitions(self, refresh: bool = False) -> list[Partition]:
+        """
+        Return the partitions of the cluster.
+
+        Read from ``sinfo`` once per Cluster (``refresh`` reads again). The built-in
+        table, or the ``[partitions]`` settings, are used if discovery is off or
+        fails, and fill in partitions whose nodes are created on demand.
+        """
+        if self._partitions is not None and not refresh:
+            return self._partitions
+        fallback = partitions_from_config(self.config.data)
+        if "partitions" not in self.config.data:
+            fallback = fallback + [TEST]
+        found: list[Partition] = []
+        if (
+            self.config.cluster.get("discover_partitions", True)
+            and "partitions" not in self.config.data
+        ):
+            try:
+                found = parse_sinfo(self.run('sinfo -h -o "%P|%c|%m|%l"'), fallback)
+            except (SlurmError, OSError, subprocess.TimeoutExpired) as error:
+                warnings.warn(
+                    f"Could not read the partitions with sinfo, using the built-in table: {error}",
+                    stacklevel=2,
+                )
+        self._partitions = found or fallback
+        return self._partitions
+
+    def auto_partitions(self) -> list[Partition]:
+        """Return the partitions the "auto" choice may use (``[cluster] auto_partitions``)."""
+        pattern = re.compile(self.config.cluster.get("auto_partitions") or ".*")
+        return [p for p in self.partitions() if pattern.search(p.name)]
+
+    def cancel(self, job_id: str) -> None:
+        """Cancel a job."""
+        self.run(f"scancel {job_id}", check=False)
+
+    def queue(self, all_users: bool = False) -> str:
+        """Return the queue, of this user or of all users."""
+        fmt = "%.10i %.10P %.30j %.10u %.10T %.12M %.12l %.5D %R"
+        user = "" if all_users else f"-u {self.config.user} "
+        return self.run(f"squeue {user}-o '{fmt}'")
+
+    def info(self) -> str:
+        """Return a summary of the partitions."""
+        return self.run("sinfo -s")

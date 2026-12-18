@@ -1,0 +1,72 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "imod-hpc"
+dynamic = ["version"]
+requires-python = ">=3.11"
+description = "Run MODFLOW 6 simulations made with iMOD Python on a Slurm cluster"
+readme = "README.rst"
+keywords = ["imod", "modflow", "slurm", "hpc", "groundwater modeling"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Hydrology",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+# The core needs only the standard library; iMOD Python for the run hook and
+# for passing simulation objects.
+dependencies = []
+
+[project.optional-dependencies]
+imod = ["imod"]
+
+[project.scripts]
+imod-hpc = "imod_hpc.cli:main"
+imod-hpc-mf6 = "imod_hpc.cli:main_mf6"
+
+[tool.hatch.version]
+path = "imod_hpc/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["imod_hpc"]
+
+[tool.pytest.ini_options]
+testpaths = ["imod_hpc/tests"]
+
+[tool.ruff.lint]
+select = ["C4", "E", "F", "I", "NPY201", "PD"]
+extend-select = ["UP006", "UP007", "UP035", "UP045"]
+ignore = [
+    "E501", # line-too-long. This rule can't be fullfilled by the ruff formatter. The same behavior as black.
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
+"conftest.py" = ["F401"]
+
+[tool.mypy]
+packages = ["imod_hpc"]
+follow_imports = "normal"
+strict = true
+disallow_untyped_calls = false
+disallow_incomplete_defs = false
+disallow_untyped_defs = true
+no_implicit_reexport = false
+warn_return_any = false
+
+[[tool.mypy.overrides]]
+module = ["imod_hpc.tests.*"]
+ignore_errors = true
+
+[[tool.mypy.overrides]]
+module = ["imod.*"]
+ignore_missing_imports = true

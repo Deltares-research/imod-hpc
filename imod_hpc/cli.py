@@ -1,0 +1,158 @@
+"""
+Command line: ``imod-hpc`` and the MODFLOW 6 stand-in ``imod-hpc-mf6``.
+
+``imod-hpc-mf6`` behaves like the mf6 executable: run in a simulation folder, it
+submits the simulation, waits, prints the job log and exits with 0 on success. Set
+``MODFLOW6_EXECUTABLE=imod-hpc-mf6`` and every ``Modflow6Simulation.run()``, and
+every script that starts ``mf6`` through that variable, runs on the cluster.
+"""
+
+import argparse
+import sys
+from pathlib import Path
+from typing import Any
+
+from imod_hpc import __version__
+from imod_hpc.cluster import Cluster
+from imod_hpc.config import list_profiles, load_config
+from imod_hpc.jobs import JobFailed, submit, submit_command
+
+
+def _settings(args: argparse.Namespace) -> dict[str, Any]:
+    keys = ("partition", "time", "memory_gb", "account")
+    return {
+        key: getattr(args, key) for key in keys if getattr(args, key, None) is not None
+    }
+
+
+def _add_job_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--partition", help="Slurm partition, or 'auto'")
+    parser.add_argument("--time", help="time limit, days-hh:mm:ss")
+    parser.add_argument("--memory-gb", dest="memory_gb", type=float)
+    parser.add_argument("--account")
+    parser.add_argument("--after", help="start after this job id succeeded")
+    parser.add_argument(
+        "--wait", action="store_true", help="wait until the job is done"
+    )
+    parser.add_argument("--config", help="extra settings file")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="imod-hpc", description=__doc__)
+    parser.add_argument("--version", action="version", version=__version__)
+    parser.add_argument("--profile", help="settings profile, for example hal8 or hal9")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser(
+        "check", help="health check: login, Slurm, partitions, modules, shared drive"
+    )
+    p.add_argument(
+        "--dir", help="folder on the shared drive (default: [paths] staging)"
+    )
+    p.add_argument(
+        "--submit", action="store_true", help="also run a small parallel MODFLOW job"
+    )
+    p.add_argument("--partition", default="test", help="partition of the test job")
+    p.add_argument("--config")
+    p = sub.add_parser("config", help="show the settings and where they come from")
+    p.add_argument("--config")
+    p = sub.add_parser("profiles", help="list the profiles")
+    p.add_argument("--config")
+    p = sub.add_parser("submit", help="run a written MODFLOW 6 simulation")
+    p.add_argument("folder", nargs="?", default=".")
+    p.add_argument("--ntasks", type=int, help="MPI processes (default: from mfsim.nam)")
+    _add_job_arguments(p)
+    p = sub.add_parser("command", help="run a shell command on a compute node")
+    p.add_argument("command_line", help="the command, quoted")
+    p.add_argument("--folder", default=".")
+    p.add_argument("--cpus", type=int, default=1, help="cores")
+    p.add_argument("--module", action="append", default=[], help="module to load")
+    _add_job_arguments(p)
+    p = sub.add_parser("status", help="state of a job, or the queue")
+    p.add_argument("job_id", nargs="?")
+    p.add_argument("--all", action="store_true", help="all users")
+    p.add_argument("--config")
+    p = sub.add_parser("cancel", help="cancel a job")
+    p.add_argument("job_id")
+    p.add_argument("--config")
+
+    args = parser.parse_args(argv)
+    if args.command == "profiles":
+        print("\n".join(list_profiles(args.config)))
+        return 0
+    config = load_config(args.config, profile=args.profile)
+
+    if args.command == "config":
+        import pprint
+
+        print(f"Profile: {config.profile}")
+        print("Settings files:", ", ".join(config.sources) or "none (defaults)")
+        pprint.pprint(config.data, sort_dicts=False)
+        return 0
+
+    cluster = Cluster(config)
+    if args.command == "check":
+        from imod_hpc.health import FAIL, check
+
+        failed = False
+        for result in check(cluster, args.dir, args.submit, args.partition):
+            print(result, flush=True)
+            failed = failed or result.status == FAIL
+        return 1 if failed else 0
+    if args.command == "status":
+        print(cluster.state(args.job_id) if args.job_id else cluster.queue(args.all))
+        return 0
+    if args.command == "cancel":
+        cluster.cancel(args.job_id)
+        return 0
+
+    if args.command == "submit":
+        job = submit(
+            Path(args.folder),
+            ntasks=args.ntasks,
+            cluster=cluster,
+            after=args.after,
+            **_settings(args),
+        )
+    else:
+        job = submit_command(
+            args.command_line,
+            Path(args.folder),
+            cpus_per_task=args.cpus,
+            modules=args.module,
+            cluster=cluster,
+            after=args.after,
+            **_settings(args),
+        )
+    print(f"Submitted job {job.id} ({job.name}), log {job.log_path}")
+    if args.wait:
+        try:
+            job.wait()
+        except JobFailed as error:
+            print(error, file=sys.stderr)
+            return 1
+    return 0
+
+
+def main_mf6() -> int:
+    """
+    Stand-in for the mf6 executable: run the simulation in the current folder on the
+    cluster and wait. Settings come from the settings files only.
+    """
+    if any(arg in ("-v", "--version") for arg in sys.argv[1:]):
+        print(f"imod-hpc-mf6 {__version__} (MODFLOW 6 on the cluster)")
+        return 0
+    job = submit(Path.cwd())
+    try:
+        job.wait(verbose=False, check=False)
+    except KeyboardInterrupt:
+        return 130
+    print(job.log(tail=None))
+    if not job.ok:
+        print(f"imod-hpc: job {job.id} ended {job.state()}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

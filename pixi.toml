@@ -1,0 +1,20 @@
+[workspace]
+name = "imod-hpc"
+channels = ["conda-forge"]
+platforms = ["win-64", "linux-64", "osx-arm64"]
+
+[tasks]
+format = "ruff check --fix .; ruff format ."
+lint = "ruff check . ; ruff format --check ."
+mypy_lint = "mypy"
+tests = "pytest imod_hpc/tests"
+
+[dependencies]
+python = ">=3.11"
+pytest = "*"
+ruff = "*"
+mypy = "*"
+imod = ">=1.0"
+
+[pypi-dependencies]
+imod-hpc = { path = ".", editable = true }

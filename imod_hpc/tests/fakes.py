@@ -1,0 +1,74 @@
+"""
+Fake Slurm cluster and simulation folders for the tests.
+"""
+
+from pathlib import Path
+
+from imod_hpc.cluster import Cluster
+from imod_hpc.config import Config, load_config
+
+MFSIM_SPLIT = """begin options
+end options
+
+begin timing
+  tdis6 time_discretization.tdis
+end timing
+
+begin models
+  gwf6 flow_0/flow_0.nam flow_0
+  gwf6 flow_1/flow_1.nam flow_1
+  gwt6 t_cl_0/t_cl_0.nam t_cl_0
+  gwt6 t_cl_1/t_cl_1.nam t_cl_1
+end models
+
+begin exchanges
+end exchanges
+"""
+
+MFSIM_SERIAL = MFSIM_SPLIT.replace("  gwf6 flow_1/flow_1.nam flow_1\n", "").replace(
+    "  gwt6 t_cl_1/t_cl_1.nam t_cl_1\n", ""
+)
+
+
+# sinfo -h -o "%P|%c|%m|%l" on HAL8, 2026-12-18
+SINFO = """1vcpu|1|7900|32-00:00:00
+4vcpu|4|32140|32-00:00:00
+4vcpu_ops|4|32140|32-00:00:00
+gpu|64|380000+|32-00:00:00
+16vcpu|16|128900|32-00:00:00
+24vcpu|24|193410|24-00:00:00
+44vcpu|44|354690|24-00:00:00
+60vcpu|60|483660|24-00:00:00
+test|0|0|30:00
+44vcpu_spot|44|354690|5-00:00:00
+16vcpu_spot|16|128900|5-00:00:00
+"""
+
+
+class FakeCluster(Cluster):
+    """Records the commands; sbatch gives job ids, sacct the state in ``states``."""
+
+    final_state = "COMPLETED"
+
+    def __init__(self, config: Config | None = None) -> None:
+        super().__init__(config if config is not None else load_config())
+        self.executor = "ssh"
+        self.commands: list[str] = []
+        self.next_id = 100
+
+    def run(self, command: str, check: bool = True, timeout: float | None = 120) -> str:
+        self.commands.append(command)
+        if command.startswith("sbatch"):
+            self.next_id += 1
+            return f"{self.next_id}\n"
+        if command.startswith("sacct") and "State" in command:
+            return f"{self.final_state}\n"
+        if command.startswith("sinfo"):
+            return SINFO
+        return ""
+
+
+def write_simulation(folder: Path, text: str = MFSIM_SPLIT) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "mfsim.nam").write_text(text)
+    return folder

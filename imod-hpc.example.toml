@@ -1,0 +1,41 @@
+# Settings for imod-hpc. Copy to ~/.imod-hpc.toml (personal) or to imod-hpc.toml in
+# a project folder, and keep only what you change: the rest keeps its default
+# (see imod_hpc/config.py).
+
+profile = "hal8"                # hal8, hal9, or one of [profiles.*] below
+
+[cluster]
+host = "hal8.directory.intra"   # Deltares: hal8 (AlmaLinux 8) or hal9 (AlmaLinux 9)
+user = ""                       # empty: your Windows login name
+executor = "auto"               # auto, ssh or local (on the cluster itself)
+
+[paths]
+# local prefix = the same folder on the cluster
+mounts = { "P:/" = "/p/" }
+# simulations written elsewhere (C:, D:) are copied here first, results copied back
+staging = "P:/11200000-my-project/imod-hpc-runs"
+
+[job]
+partition = "auto"              # smallest partition with enough cores and memory
+time = "0-12:00:00"             # always a realistic estimate: the job is killed after it
+memory_gb = 0
+modules = ["modflow/6.*"]       # pattern: newest match; or a full name to pin a version
+mf6 = "mf6"
+mpi_launcher = "mpirun -np {ntasks}"
+account = ""
+mail_user = ""
+mail_type = ""                  # e.g. "END,FAIL"
+sbatch_extra = []
+setup = []                      # extra shell lines before the run
+
+[wait]
+poll_seconds = 30
+cancel_on_interrupt = true
+
+# A profile overrides any of the sections above, for example a VM in the cloud:
+# [profiles.azure-vm.cluster]
+# host = "10.1.2.3"
+# user = "azureuser"
+# [profiles.azure-vm.job]
+# modules = []
+# mf6 = "/opt/modflow/bin/mf6"
