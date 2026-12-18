@@ -1,0 +1,174 @@
+User guide
+==========
+
+.. contents::
+   :local:
+   :depth: 1
+
+How it works
+------------
+
+1. Your simulation is written to a folder, as for a local run.
+2. imod-hpc writes a job script into that folder (in ``.imod-hpc/``) and hands it to
+   Slurm over ssh (``sbatch``).
+3. The job runs on a compute node, in the same folder: the cluster sees your P: drive
+   as ``/p``. MODFLOW output goes to that folder, as usual.
+4. imod-hpc asks Slurm for the state of the job until it is over.
+
+Nothing is uploaded: the shared drive is the exchange. A folder outside it (for
+example on C:) is copied to the staging folder on P: first, and the results are
+copied back when the job is over (``[paths] staging``, see :doc:`settings`).
+
+Which models
+------------
+
+Anything that is a written MODFLOW 6 simulation: a folder with ``mfsim.nam``.
+
+* **iMOD Python**: a ``Modflow6Simulation`` after ``simulation.write(folder)``.
+* **FloPy**: an ``MFSimulation`` after ``simulation.write_simulation()``.
+* **Any other tool**: give the folder.
+
+.. code-block:: python
+
+    imod_hpc.submit(imod_simulation)
+    imod_hpc.submit(flopy_simulation)
+    imod_hpc.submit("P:/11200000-project/model")
+
+imod-hpc needs only Python; iMOD Python is needed only for :func:`imod_hpc.enable`.
+
+Ways to use it
+--------------
+
+Choose what suits your workflow; they can be mixed.
+
+Submit and follow
+~~~~~~~~~~~~~~~~~
+
+:func:`imod_hpc.submit` returns at once with a :class:`imod_hpc.Job`:
+
+.. code-block:: python
+
+    job = imod_hpc.submit(simulation, time="0-06:00:00")
+    job.state()          # PENDING, RUNNING, COMPLETED, FAILED, ...
+    job.done()           # over, successful or not?
+    job.log()            # last lines of the job log
+    job.wait()           # block until done; raises JobFailed unless COMPLETED
+    job.cancel()
+
+:func:`imod_hpc.run` submits and waits in one call, like ``simulation.run()``.
+
+Many runs
+~~~~~~~~~
+
+Side by side: submit them all, wait afterwards. The cluster runs them as nodes
+become free.
+
+.. code-block:: python
+
+    jobs = [imod_hpc.submit(folder, time="0-04:00:00") for folder in folders]
+    for job in jobs:
+        job.wait()
+
+One after another, each starting when the previous one succeeded (for example time
+slices that start from the previous result): :func:`imod_hpc.chain`, or ``after=``
+with :func:`imod_hpc.submit`. The jobs wait in the queue, not on your laptop: you
+may close Python after submitting.
+
+.. code-block:: python
+
+    jobs = imod_hpc.chain(folders, time="1-00:00:00")
+    job = imod_hpc.submit(folder, after=jobs[-1])            # after it succeeded
+    job = imod_hpc.submit(folder, after="afterany:316310")   # any Slurm dependency
+
+Keep ``simulation.run()``
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For existing iMOD Python scripts: :func:`imod_hpc.enable` makes
+``Modflow6Simulation.run()`` submit the simulation and wait, so the rest of the
+script works unchanged.
+
+.. code-block:: python
+
+    imod_hpc.enable(time="0-06:00:00")
+    simulation.run()          # runs on the cluster
+    imod_hpc.disable()
+
+    with imod_hpc.use_hpc(partition="44vcpu"):
+        simulation.run()      # only within the block
+
+No code changes
+~~~~~~~~~~~~~~~
+
+``imod-hpc-mf6`` stands in for the mf6 executable: run in a simulation folder, it
+submits the simulation, waits, prints the job log and exits with 0 on success.
+
+* iMOD Python: set the environment variable ``MODFLOW6_EXECUTABLE`` to
+  ``imod-hpc-mf6``; every ``simulation.run()`` then runs on the cluster.
+* FloPy: ``exe_name="imod-hpc-mf6"`` when creating the ``MFSimulation`` (or set
+  ``simulation.exe_name``). Do not use ``processors=`` in ``run_simulation``: a split
+  simulation runs in parallel by itself.
+* Your own scripts that start mf6 through a setting or variable.
+
+Settings for these runs come from the settings files only.
+
+Command line
+~~~~~~~~~~~~
+
+.. code-block:: console
+
+    imod-hpc check [--dir P:\...] [--submit]    health check
+    imod-hpc submit <folder> [--partition ...] [--time ...] [--ntasks N] [--after ID] [--wait]
+    imod-hpc command "<shell command>" --folder <folder> [--cpus N] [--module NAME]
+    imod-hpc status [job id] [--all]
+    imod-hpc cancel <job id>
+    imod-hpc config                              the settings in force, and their files
+    imod-hpc profiles                            the available profiles
+    imod-hpc --profile hal9 <command>            use a profile
+
+Parallel runs
+-------------
+
+A simulation split into partitions (iMOD Python ``Modflow6Simulation.split``, FloPy
+``Mf6Splitter``) runs in parallel with one MPI process per partition: imod-hpc counts
+the flow models in ``mfsim.nam``, asks Slurm for that many cores and starts
+``mf6 -p``. Override with ``ntasks=``.
+
+.. code-block:: python
+
+    labels = imod.prepare.create_partition_labels(idomain, 16)
+    split = simulation.split(labels)
+    split.write("P:/11200000-project/runs/parallel")
+    imod_hpc.submit(split, time="0-12:00:00")   # 16 processes on a 16vcpu node
+    split.open_head()                            # merged as usual
+
+On HAL8, up to 44 processes fit on one node; that is usually the fastest choice.
+
+Other work on a compute node
+----------------------------
+
+Preprocessing, postprocessing or a whole Python workflow, too heavy for your laptop
+and not allowed on the login node:
+
+.. code-block:: python
+
+    imod_hpc.submit_command(
+        "pixi run python build_and_run.py",
+        "P:/11200000-project/code",
+        cpus_per_task=16,
+        time="1-00:00:00",
+    )
+
+Or a job script of your own, with your own ``#SBATCH`` lines:
+:func:`imod_hpc.submit_script`.
+
+Choosing partition, cores and time
+----------------------------------
+
+* ``partition="auto"`` (default) takes the smallest node with enough cores (and
+  ``memory_gb``, if given), from the partitions Slurm reports. ``test`` is for short
+  trials (at most 30 minutes).
+* ``time`` is required in practice: the job is killed when it runs out. Give a
+  realistic estimate with some margin, ``"days-hours:minutes:seconds"``. A time
+  beyond the partition's limit is refused before submission.
+* ``memory_gb`` if a run needs more memory than its cores bring (for example a
+  large serial model: ``1vcpu`` nodes have 7.9 GB).

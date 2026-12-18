@@ -30,6 +30,26 @@ class JobFailed(RuntimeError):
     pass
 
 
+def remove_tree(path: Path, attempts: int = 5) -> bool:
+    """
+    Remove a folder, retrying a few times.
+
+    On a network drive (SMB) a folder can often not be removed right after its
+    files, while their deletion is still pending.
+
+    Returns
+    -------
+    bool
+        Whether the folder is gone.
+    """
+    for attempt in range(attempts):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return True
+        time.sleep(0.5 * (attempt + 1))
+    return not path.exists()
+
+
 @dataclass
 class Job:
     """
@@ -154,7 +174,7 @@ class Job:
             return
         shutil.copytree(self.local_dir, self.staged_from, dirs_exist_ok=True)
         if remove_staging:
-            shutil.rmtree(self.local_dir, ignore_errors=True)
+            remove_tree(self.local_dir)
             self.local_dir = self.staged_from
             self.staged_from = None
 

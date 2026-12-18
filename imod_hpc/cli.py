@@ -139,9 +139,19 @@ def main_mf6() -> int:
     Stand-in for the mf6 executable: run the simulation in the current folder on the
     cluster and wait. Settings come from the settings files only.
     """
-    if any(arg in ("-v", "--version") for arg in sys.argv[1:]):
+    args = sys.argv[1:]
+    if any(arg in ("-v", "--version") for arg in args):
         print(f"imod-hpc-mf6 {__version__} (MODFLOW 6 on the cluster)")
         return 0
+    # FloPy passes the simulation name file; MODFLOW 6 on the cluster reads mfsim.nam.
+    others = [arg for arg in args if Path(arg).name.lower() != "mfsim.nam"]
+    if others:
+        print(
+            f"imod-hpc-mf6: arguments not supported: {' '.join(others)}. A split "
+            "simulation runs in parallel by itself: do not use FloPy's processors=.",
+            file=sys.stderr,
+        )
+        return 2
     job = submit(Path.cwd())
     try:
         job.wait(verbose=False, check=False)

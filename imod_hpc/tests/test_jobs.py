@@ -163,3 +163,35 @@ def test_health_check_with_fake(shared):
     names = [r.name for r in results]
     assert names[:2] == ["settings", "login"]
     assert all(r.status != FAIL for r in results), [str(r) for r in results]
+
+
+def test_submit_flopy_simulation(shared):
+    pytest.importorskip("flopy")
+    from imod_hpc.tests.fakes import flopy_simulation
+
+    simulation = flopy_simulation(shared / "flopy")
+    job = imod_hpc.submit(simulation)
+    assert job.local_dir == (shared / "flopy").absolute()
+    text = _script(job)
+    assert "#SBATCH --ntasks=1" in text
+    assert "\nmf6\n" in text
+
+
+def test_submit_unwritten_folder(shared):
+    (shared / "empty").mkdir()
+    with pytest.raises(FileNotFoundError, match="No mfsim.nam"):
+        imod_hpc.submit(shared / "empty")
+
+
+def test_submit_wrong_object(shared):
+    with pytest.raises(TypeError, match="written MODFLOW 6 simulation"):
+        imod_hpc.submit(object())
+
+
+def test_mf6_stand_in_flopy_arguments(shared, monkeypatch):
+    folder = write_simulation(shared / "standin_flopy")
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr(sys, "argv", ["imod-hpc-mf6", "mfsim.nam"])
+    assert cli.main_mf6() == 0
+    monkeypatch.setattr(sys, "argv", ["imod-hpc-mf6", "-p"])
+    assert cli.main_mf6() == 2

@@ -6,7 +6,6 @@ settings, the login, Slurm and its partitions, the modules, the shared drive and
 with ``--submit``, a real parallel MODFLOW 6 run in a small job.
 """
 
-import shutil
 import uuid
 import warnings
 from dataclasses import dataclass
@@ -185,7 +184,7 @@ def _submit(cluster: Cluster, folder: Path | None, partition: str) -> Result:
         from imod_hpc import testmodel
     except ImportError:
         return Result("test job", SKIP, "needs iMOD Python")
-    from imod_hpc.jobs import JobFailed, submit
+    from imod_hpc.jobs import JobFailed, remove_tree, submit
 
     run_dir = folder / f"imod-hpc-check-{uuid.uuid4().hex[:8]}"
     try:
@@ -212,7 +211,7 @@ def _submit(cluster: Cluster, folder: Path | None, partition: str) -> Result:
     except (SlurmError, OSError, ValueError) as error:
         return Result("test job", FAIL, str(error))
     finally:
-        shutil.rmtree(run_dir, ignore_errors=True)
+        remove_tree(run_dir)
 
 
 def check(

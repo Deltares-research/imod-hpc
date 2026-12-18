@@ -7,3 +7,5 @@ __pycache__/
 dist/
 build/
 .imod-hpc/
+docs/_build/
+docs/generated/

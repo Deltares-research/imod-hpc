@@ -9,25 +9,35 @@ from typing import Any
 
 def directory_of(simulation: Any) -> Path:
     """
-    Return the folder of a written simulation.
+    Return the folder of a written MODFLOW 6 simulation.
 
     Parameters
     ----------
-    simulation : imod.mf6.Modflow6Simulation, str or Path
-        A simulation that has been written, or its folder.
+    simulation : str, Path, imod.mf6.Modflow6Simulation or flopy.mf6.MFSimulation
+        The folder with mfsim.nam, or a simulation object that has been written:
+        iMOD Python (``directory``) or FloPy (``sim_path``).
 
     Returns
     -------
     Path
     """
     if isinstance(simulation, (str, Path)):
-        return Path(simulation)
-    directory = getattr(simulation, "directory", None)
-    if directory is None:
-        raise RuntimeError(
-            "The simulation has not been written yet: call simulation.write(directory) first."
+        directory = Path(simulation)
+    elif getattr(simulation, "directory", None) is not None:  # iMOD Python
+        directory = Path(simulation.directory)
+    elif getattr(simulation, "sim_path", None) is not None:  # FloPy
+        directory = Path(simulation.sim_path)
+    else:
+        raise TypeError(
+            "Give the folder of a written MODFLOW 6 simulation, or an iMOD Python or "
+            f"FloPy simulation that has been written, not {type(simulation).__name__}. "
+            "An iMOD Python simulation needs simulation.write(directory) first."
         )
-    return Path(directory)
+    if not (directory / "mfsim.nam").is_file():
+        raise FileNotFoundError(
+            f"No mfsim.nam in {directory}: write the simulation before submitting it."
+        )
+    return directory
 
 
 def models(directory: str | Path) -> list[tuple[str, str]]:

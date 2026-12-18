@@ -175,6 +175,11 @@ class Config:
         return new
 
 
+def _read_toml(path: Path) -> dict[str, Any]:
+    # utf-8-sig: Windows PowerShell 5.1 writes UTF-8 files with a byte order mark.
+    return tomllib.loads(path.read_text(encoding="utf-8-sig"))
+
+
 def config_files() -> list[Path]:
     """The settings files that are read, if they exist, in order."""
     files = [Path.home() / ".imod-hpc.toml", Path.cwd() / "imod-hpc.toml"]
@@ -213,8 +218,7 @@ def load_config(
         files.append(Path(path))
     for file in files:
         if file.is_file():
-            with open(file, "rb") as f:
-                _merge(data, tomllib.load(f))
+            _merge(data, _read_toml(file))
             sources.append(str(file))
 
     profiles = copy.deepcopy(PROFILES)
@@ -240,6 +244,5 @@ def list_profiles(path: str | Path | None = None) -> list[str]:
     files = config_files() + ([Path(path)] if path else [])
     for file in files:
         if file.is_file():
-            with open(file, "rb") as f:
-                names |= set(tomllib.load(f).get("profiles", {}))
+            names |= set(_read_toml(file).get("profiles", {}))
     return sorted(names)

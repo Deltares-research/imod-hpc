@@ -8,6 +8,7 @@ format = "ruff check --fix .; ruff format ."
 lint = "ruff check . ; ruff format --check ."
 mypy_lint = "mypy"
 tests = "pytest imod_hpc/tests"
+docs = "sphinx-build -b html docs docs/_build/html"
 
 [dependencies]
 python = ">=3.11"
@@ -15,6 +16,10 @@ pytest = "*"
 ruff = "*"
 mypy = "*"
 imod = ">=1.0"
+flopy = ">=3.12.0,<4"
+sphinx = ">=9.2.0,<10"
+pydata-sphinx-theme = ">=0.25.0,<0.26"
+numpydoc = ">=1.11.0,<2"
 
 [pypi-dependencies]
 imod-hpc = { path = ".", editable = true }

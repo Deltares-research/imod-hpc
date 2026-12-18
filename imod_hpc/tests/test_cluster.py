@@ -14,28 +14,33 @@ import shutil
 import uuid
 from pathlib import Path
 
-import numpy as np
 import pytest
 
-import imod_hpc
-from imod_hpc.testmodel import box as make_simulation
-from imod_hpc.testmodel import split
+np = pytest.importorskip("numpy")
+xr = pytest.importorskip("xarray")
+imod = pytest.importorskip("imod")
+
+import imod_hpc  # noqa: E402
+from imod_hpc.testmodel import box as make_simulation  # noqa: E402
+from imod_hpc.testmodel import split  # noqa: E402
 
 TEST_DIR = os.environ.get("IMOD_HPC_TEST_DIR")
 PARTITION = os.environ.get("IMOD_HPC_TEST_PARTITION", "test")
 pytestmark = pytest.mark.skipif(not TEST_DIR, reason="IMOD_HPC_TEST_DIR not set")
-imod = pytest.importorskip("imod")
 
 SETTINGS = {"partition": PARTITION, "time": "0-00:20:00", "poll_seconds": 10}
 
 
-def results(simulation: "imod.mf6.Modflow6Simulation") -> tuple[np.ndarray, np.ndarray]:
-    head = simulation.open_head().isel(time=-1).compute()
-    conc = simulation.open_concentration()
-    if isinstance(conc, xr.Dataset):  # a split simulation: one variable per species
-        conc = conc[list(conc.data_vars)[0]]
-    conc = conc.isel(time=-1).compute()
-    return np.asarray(head), np.asarray(conc)
+def _last(output):
+    # A split simulation gives a Dataset (variable "head" or "concentration") with
+    # dimensions in another order than an unsplit one.
+    if isinstance(output, xr.Dataset):
+        output = output[list(output.data_vars)[0]]
+    return np.asarray(output.isel(time=-1).transpose("layer", "y", "x").compute())
+
+
+def results(simulation):
+    return _last(simulation.open_head()), _last(simulation.open_concentration())
 
 
 @pytest.fixture(scope="module")
@@ -49,7 +54,7 @@ def root(tmp_path_factory: pytest.TempPathFactory) -> Path:
     config.write_text(f'[paths]\nstaging = "{staging.as_posix()}"\n')
     os.environ["IMOD_HPC_CONFIG"] = str(config)
     yield folder
-    shutil.rmtree(folder, ignore_errors=True)
+    imod_hpc.jobs.remove_tree(folder)
 
 
 @pytest.fixture(scope="module")
@@ -88,8 +93,10 @@ def test_parallel_equals_serial(jobs):
     )
     head, conc = results(simulation)
     head_ref, conc_ref = results(jobs["serial"][0])
-    np.testing.assert_allclose(head, head_ref, atol=1e-4)
-    np.testing.assert_allclose(conc, conc_ref, atol=1e-3)
+    # The parallel run uses PETSc instead of IMS: results agree within the solver's
+    # closure criterion (outer_dvclose 0.01 of SolutionPresetModerate), not exactly.
+    np.testing.assert_allclose(head, head_ref, atol=0.01)
+    np.testing.assert_allclose(conc, conc_ref, atol=0.05)
 
 
 def test_staged_equals_serial(jobs):
@@ -143,3 +150,22 @@ def test_cancel(root):
     job.cancel()
     job.wait(poll_seconds=5, check=False)
     assert job.state() == "CANCELLED"
+
+
+def test_flopy_run_simulation(root, monkeypatch):
+    flopy = pytest.importorskip("flopy")
+    from imod_hpc.tests.fakes import flopy_simulation
+
+    config = Path(os.environ["IMOD_HPC_CONFIG"])
+    if "[job]" not in config.read_text():
+        config.write_text(
+            config.read_text()
+            + f'[job]\npartition = "{PARTITION}"\ntime = "0-00:20:00"\n[wait]\npoll_seconds = 10\n'
+        )
+    simulation = flopy_simulation(root / "flopy")
+    # The same route as exe_name="imod-hpc-mf6" when creating the simulation.
+    simulation.exe_name = shutil.which("imod-hpc-mf6")
+    success, _ = simulation.run_simulation(silent=True)
+    assert success
+    head = flopy.utils.HeadFile(str(root / "flopy" / "tiny.hds")).get_data()
+    assert head[0, 0, 0] == pytest.approx(1.0)

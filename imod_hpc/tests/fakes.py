@@ -72,3 +72,26 @@ def write_simulation(folder: Path, text: str = MFSIM_SPLIT) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "mfsim.nam").write_text(text)
     return folder
+
+
+def flopy_simulation(folder: Path) -> object:
+    """A tiny FloPy simulation (1 layer, 3 x 3 cells), written to ``folder``."""
+    import flopy
+
+    simulation = flopy.mf6.MFSimulation(
+        sim_name="tiny", sim_ws=str(folder), exe_name="mf6"
+    )
+    flopy.mf6.ModflowTdis(simulation)
+    flopy.mf6.ModflowIms(simulation)
+    gwf = flopy.mf6.ModflowGwf(simulation, modelname="tiny")
+    flopy.mf6.ModflowGwfdis(gwf, nlay=1, nrow=3, ncol=3, top=0.0, botm=-10.0)
+    flopy.mf6.ModflowGwfnpf(gwf, k=10.0)
+    flopy.mf6.ModflowGwfic(gwf, strt=0.0)
+    flopy.mf6.ModflowGwfchd(
+        gwf, stress_period_data=[[(0, 0, 0), 1.0], [(0, 2, 2), 0.0]]
+    )
+    flopy.mf6.ModflowGwfoc(
+        gwf, head_filerecord="tiny.hds", saverecord=[("HEAD", "ALL")]
+    )
+    simulation.write_simulation(silent=True)
+    return simulation
