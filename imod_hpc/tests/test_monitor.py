@@ -68,10 +68,14 @@ def test_status_running(shared):
     job.log_path.write_text("start\n" + SOLVING.format(1, 1) + SOLVING.format(2, 4))
     text = job.status()
     assert f"Job {job.id} ({job.name}): RUNNING on 4vcpu, 1 node, 2 cores" in text
-    assert "time:     30:00 of 1:00:00" in text
-    # 4 of 10 steps in 30 minutes: 45 minutes to go
-    assert "progress: 40% (4 of 10 time steps), about 0:45 to go" in text
+    assert "time:     30:00 of 1:00:00 (50%)" in text
+    # 4 of 10 steps in 30 minutes: 45 minutes to go, beyond the limit of 1 hour
+    assert "progress: 40% (4 of 10 time steps), about 0:45 to go: MORE than" in text
     assert "Last lines of the log:\nstart\n" in text
+    # 6 of 10 steps in 30 minutes: 20 minutes to go, in time
+    job.log_path.write_text(SOLVING.format(3, 2))
+    text = job.status()
+    assert "progress: 60% (6 of 10 time steps), about 0:20 to go\n" in text
 
 
 def test_status_pending(shared):
@@ -215,3 +219,32 @@ def test_watch_window(shared, monkeypatch):
         "5",
         "--keep-open",
     ]
+
+
+def test_from_id_finds_the_log(shared, monkeypatch):
+    cluster = FakeCluster()
+    job = imod_hpc.submit(_simulation(shared / "run"), cluster=cluster)
+    # a log in .imod-hpc, as Python jobs write it
+    (job.local_dir / ".imod-hpc" / f"mine-{job.id}.out").write_text("in .imod-hpc\n")
+    assert jobs.Job.from_id(job.id, cluster).log() == "in .imod-hpc"
+    # no log yet: Slurm's --output
+    (job.local_dir / ".imod-hpc" / f"mine-{job.id}.out").unlink()
+    run = cluster.run
+
+    def stdout(command, check=True, timeout=120):
+        if "StdOut" in command:
+            return "/share/run/logs/%x-%j.out\n"
+        return run(command, check, timeout)
+
+    monkeypatch.setattr(cluster, "run", stdout)
+    found = jobs.Job.from_id(job.id, cluster)
+    assert found.log_name == f"logs/{job.name}-%j.out"
+
+
+def test_watch_shows_the_error_of_a_failed_job(shared):
+    cluster = FakeCluster()
+    job = imod_hpc.submit(write_simulation(shared / "run"), cluster=cluster)
+    cluster.states[job.id] = "FAILED"
+    job.log_path.write_text("ok\nTraceback\n  boom\nRuntimeError: failed\nexited 1\n")
+    text = "\n".join(watch_module.rows(job.id, cluster.details(job.id), job, lines=1))
+    assert "RuntimeError: failed" in text and "| exited 1" in text

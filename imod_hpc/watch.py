@@ -15,9 +15,10 @@ from datetime import datetime
 
 from imod_hpc.cluster import FINAL_STATES, Cluster
 from imod_hpc.config import Config
-from imod_hpc.jobs import Job, _cluster, _describe_progress
+from imod_hpc.jobs import Job, _cluster, _describe_progress, _time_used
 
 _INDENT = " " * 10
+_FAILED_LINES = 6  # log lines of a job that failed
 
 
 def _clear() -> None:
@@ -42,7 +43,8 @@ def rows(
     job : Job, optional
         For the progress and the log; None if its folder cannot be seen.
     lines : int
-        Last lines of the log to show (not for a pending job).
+        Last lines of the log to show (not for a pending job; at least 6 of a
+        job that failed).
 
     Returns
     -------
@@ -61,18 +63,14 @@ def rows(
             waiting += f", expected start {details['start'].replace('T', ' ')[:16]}"
         return found + [f"{_INDENT}waiting  {waiting}"]
     if details["elapsed"]:
-        found.append(f"{_INDENT}time     {details['elapsed']} of {details['limit']}")
+        found.append(f"{_INDENT}time     {_time_used(details)}")
     if job is None:
         return found
     done = job._safe_progress()
     if done is not None:
         found.append(f"{_INDENT}progress {_describe_progress(done, job, details)}")
-    if lines:
-        found += [f"{_INDENT}| {line}" for line in job.log(lines).splitlines()]
-    return found
-    done = job._safe_progress()
-    if done is not None:
-        found.append(f"{_INDENT}progress {_describe_progress(done, job, details)}")
+    if state not in ("RUNNING", "COMPLETED"):
+        lines = max(lines, _FAILED_LINES)  # the error, not just the exit line
     if lines:
         found += [f"{_INDENT}| {line}" for line in job.log(lines).splitlines()]
     return found

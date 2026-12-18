@@ -63,9 +63,13 @@ def test_submit_python(shared):
     assert "#SBATCH --output=.imod-hpc/imodhpc_build-%j.out" in text
     assert "module load" not in text
     assert (
-        "pixi run --frozen --manifest-path /share/project/pixi.toml "
-        "python /share/project/src/build.py /share/run1 --fast"
+        "pixi shell-hook --frozen --manifest-path /share/project/pixi.toml)"
     ) in text
+    assert "python /share/project/src/build.py /share/run1 --fast" in text
+    # the module's mf6 and mpirun win over those of the environment
+    assert text.index('eval "$imodhpc_hook"') < text.index(
+        'export PATH="$imodhpc_tools$PATH"'
+    )
     assert "export DASK_NUM_WORKERS=$IMOD_HPC_CORES" in text
     assert "detached-environments" in text
     assert '"$HOME/.imod-hpc/envs"' in text
@@ -89,7 +93,7 @@ def test_submit_python_options(shared):
     )
     assert job.local_dir == other
     text = _script(job)
-    assert "--environment build python" in text
+    assert "--environment build)" in text
     assert "imodhpc_load 'gdal/*'" in text
     assert "#SBATCH --job-name=mybuild" in text
 

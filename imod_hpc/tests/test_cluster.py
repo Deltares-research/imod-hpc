@@ -192,13 +192,17 @@ platforms = ["win-64", "linux-64"]
 [dependencies]
 python = "3.12.*"
 flopy = "*"
+modflow6 = "*"  # without MPI: must not hide the cluster's mf6
 """
 
 BUILD_SCRIPT = """import os
+import shutil
 import sys
 from pathlib import Path
 
 import flopy
+
+print("build mf6:", shutil.which("mf6"))
 
 folder = Path(sys.argv[1])
 print("build:", os.environ["IMOD_HPC_CORES"], os.environ["DASK_NUM_WORKERS"], folder)
@@ -227,13 +231,21 @@ def test_build_then_run(root):
     (project / "build.py").write_text(BUILD_SCRIPT)
     subprocess.run(["pixi", "lock"], cwd=project, check=True)
     run_folder = root / "built"
+    # With the MODFLOW module loaded, as a script that also runs MODFLOW needs.
     build = imod_hpc.submit_python(
-        project / "build.py", run_folder, cores=2, **{**SETTINGS, "time": "0-00:25:00"}
+        project / "build.py",
+        run_folder,
+        cores=2,
+        python__modules=["modflow/6.*"],
+        **{**SETTINGS, "time": "0-00:25:00"},
     )
     run = imod_hpc.submit(run_folder, after=build, ntasks=1, **SETTINGS)
     run.wait()
     assert build.ok
-    assert "build: 2 2 /p" in build.log(None).replace("\\", "/")
+    log = build.log(None).replace("\\", "/")
+    assert "build: 2 2 /p" in log
+    mf6 = next(line for line in log.splitlines() if line.startswith("build mf6:"))
+    assert ".imod-hpc/envs" not in mf6, mf6  # the module's, not the environment's
     assert (run_folder / "tiny.hds").is_file()
     # The cluster installs the environment outside the project.
     assert not (project / ".pixi" / "envs").exists()

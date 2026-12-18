@@ -41,5 +41,13 @@ First version, tested on the Deltares compute facility (HAL8) on 2026-12-18.
   :meth:`imod_hpc.Job.from_id` picks up a job of an earlier session.
 * Watch your jobs on a screen that refreshes: ``imod-hpc watch``, in a window of
   its own with ``--window`` or ``scripts\imod-hpc-watch.bat``
-  (:func:`imod_hpc.watch.watch`).
+  (:func:`imod_hpc.watch.watch`). A job that failed shows the end of its log.
+* Progress: the time used is also given as a share of the time limit (the progress
+  of jobs that are no MODFLOW 6 run); a MODFLOW 6 run that will not finish within
+  its time limit at its pace so far says so.
+* Logs are also found in the ``.imod-hpc`` folder of a job, and else where Slurm
+  says the job writes it.
+* Python jobs: the ``mf6`` and ``mpirun`` of the loaded modules are no longer hidden
+  by those of the pixi environment (a ``modflow6`` package without MPI made parallel
+  runs fail).
 * Roadmap: SURF Snellius, Azure and other clusters (:doc:`roadmap`).

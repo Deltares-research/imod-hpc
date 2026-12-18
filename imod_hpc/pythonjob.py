@@ -145,6 +145,11 @@ def python_commands(
     """
     Return the shell lines that run a Python script in a pixi environment.
 
+    The environment is activated with ``pixi shell-hook``, after which the folders
+    of ``mf6`` and ``mpirun`` of the loaded modules go in front of the PATH again:
+    an environment with the conda-forge ``modflow6`` package would otherwise
+    shadow the MODFLOW 6 of the cluster, which is built for parallel runs.
+
     Parameters
     ----------
     manifest : str
@@ -164,10 +169,10 @@ def python_commands(
     """
     pixi = settings.get("pixi", "pixi")
     envs = settings.get("environments", "$HOME/.imod-hpc/envs")
-    run = [pixi, "run", "--frozen", "--manifest-path", manifest]
+    hook = [pixi, "shell-hook", "--frozen", "--manifest-path", manifest]
     if environment:
-        run += ["--environment", environment]
-    run += ["python", script, *args]
+        hook += ["--environment", environment]
+    run = ["python", script, *args]
     return [
         # dask and other thread pools: the cores of the job, not of the node
         "export IMOD_HPC_CORES=${SLURM_CPUS_PER_TASK:-1}",
@@ -179,6 +184,16 @@ def python_commands(
         f'printf \'detached-environments = "%s"\\n\' "{envs}" > "$imodhpc_pixi_config"',
         'export PIXI_CONFIG_FILE="$imodhpc_pixi_config"',
         'echo "imod-hpc: python job with $IMOD_HPC_CORES cores"',
+        # The tools of the modules, before the environment hides them.
+        'imodhpc_tools=""',
+        "for tool in mf6 mpirun; do",
+        '  found=$(command -v "$tool") && imodhpc_tools="$imodhpc_tools$(dirname "$found"):"',
+        "done",
+        f"imodhpc_hook=$({' '.join(shlex.quote(part) for part in hook)}) || {{",
+        '  echo "imod-hpc: could not activate the pixi environment"; exit 1; }',
+        'eval "$imodhpc_hook"',
+        'export PATH="$imodhpc_tools$PATH"',
+        'command -v mf6 >/dev/null && echo "imod-hpc: mf6 is $(command -v mf6)"',
         " ".join(shlex.quote(part) for part in run),
         "status=$?",
         'rm -f "$imodhpc_pixi_config"',

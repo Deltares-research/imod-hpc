@@ -74,7 +74,7 @@ What the project needs
   This updates ``pixi.lock``; commit both files. imod-hpc checks this before
   submitting.
 * **An up-to-date lock file.** The job installs exactly what ``pixi.lock`` says
-  (``pixi run --frozen``) and never changes your lock file. After adding a package,
+  (``--frozen``) and never changes your lock file. After adding a package,
   run ``pixi install`` or ``pixi lock`` on your laptop before the next job.
 
 The first job of a project installs its environment on the cluster. For a large
@@ -83,6 +83,12 @@ environment goes to your home folder on the cluster (``[python] environments``),
 not to the project's ``.pixi`` folder, where your laptop keeps its Windows
 environment. Pixi notes this in the log ("Environments found in ... will be
 ignored"); that warning is expected.
+
+A script that also runs MODFLOW 6 needs the cluster's MODFLOW module: set ``[python]
+modules = ["modflow/6.*"]``. The module's ``mf6`` and ``mpirun`` come first on the
+PATH, also when the environment has a ``modflow6`` package of its own: that one is
+built without MPI and cannot run a split simulation ("Can not run parallel mode with
+this executable: no MPI"). The log says which ``mf6`` the job uses.
 
 Paths in the script
 -------------------

@@ -78,18 +78,43 @@ def _hours_minutes(hours: float) -> str:
     return f"{minutes // 60}:{minutes % 60:02d}"
 
 
+def _hours(time: str | None) -> float | None:
+    """Hours of a Slurm time; None for no time or UNLIMITED."""
+    try:
+        return time_in_days(time) * 24 if time else None
+    except ValueError:
+        return None
+
+
+def _time_used(details: dict[str, str]) -> str:
+    """
+    For example "1:20:03 of 6:00:00 (22%)": the elapsed time, and the share of the
+    time limit it is, the progress of a job that is no MODFLOW 6 run.
+    """
+    text = f"{details['elapsed']} of {details['limit']}"
+    elapsed, limit = _hours(details["elapsed"]), _hours(details["limit"])
+    if elapsed is not None and limit:
+        text += f" ({elapsed / limit:.0%})"
+    return text
+
+
 def _describe_progress(done: float, job: "Job", details: dict[str, str]) -> str:
-    """For example "37 % (148 of 400 time steps), about 2:16 to go"."""
+    """
+    For example "37% (148 of 400 time steps), about 2:16 to go": the share of the
+    time steps done, from the listing; the time to go at the pace so far.
+    """
     text = f"{done:.0%}"
     try:
         total = runtime.timesteps(job.local_dir)
         text += f" ({round(done * total)} of {total} time steps)"
     except (OSError, ValueError, IndexError, StopIteration):
         pass
-    elapsed = details.get("elapsed")
+    elapsed = _hours(details.get("elapsed"))
     if details.get("state") == "RUNNING" and elapsed and 0 < done < 1:
-        hours = time_in_days(elapsed) * 24
-        text += f", about {_hours_minutes(hours * (1 - done) / done)} to go"
+        text += f", about {_hours_minutes(elapsed * (1 - done) / done)} to go"
+        limit = _hours(details.get("limit"))
+        if limit and elapsed / done > limit:
+            text += ": MORE than the time limit"
     return text
 
 
@@ -105,6 +130,36 @@ def _pause(seconds: float, tail: "_LogTail | None") -> None:
         if left <= 0:
             return
         time.sleep(min(2.0, left))
+
+
+def _find_log(
+    job_id: str, name: str, local: Path, remote: PurePosixPath, cluster: Cluster
+) -> str:
+    """
+    Return the log of a job relative to its folder (or absolute), with %j.
+
+    Looks in the folder and its .imod-hpc folder, where imod-hpc's Python jobs
+    write theirs, else asks Slurm for the job's ``--output``.
+    """
+    for folder in (local, local / JOB_DIRECTORY):
+        logs = sorted(folder.glob(f"*-{job_id}.out")) if folder.is_dir() else []
+        if logs:
+            found = logs[0].relative_to(local).as_posix()
+            return found[: -len(f"{job_id}.out")] + "%j.out"
+    out = cluster.run(f"sacct -j {job_id} -X -n -P -o StdOut", check=False)
+    stdout = (out.strip().splitlines() or [""])[0].strip()
+    if stdout:
+        stdout = stdout.replace("%x", name).replace("%u", cluster.config.user)
+        folder, _, file = stdout.rpartition("/")
+        stdout = f"{folder}/{file.replace(job_id, '%j')}" if folder else file
+        if stdout.startswith(f"{remote}/"):
+            return stdout[len(f"{remote}/") :]
+        if not stdout.startswith("/") or cluster.executor == "local":
+            return stdout
+        found = to_local(stdout, cluster.config.paths["mounts"])
+        if found is not None:
+            return found.as_posix()
+    return f"{jobscript.safe_name(name)}-%j.out"
 
 
 class _LogTail:
@@ -319,11 +374,7 @@ class Job:
                 "sees ([paths] mounts)"
             )
         name = details["name"]
-        logs = sorted(local.glob(f"*-{job_id}.out")) if local.is_dir() else []
-        if logs:
-            log_name = logs[0].name[: -len(f"{job_id}.out")] + "%j.out"
-        else:
-            log_name = f"{jobscript.safe_name(name)}-%j.out"
+        log_name = _find_log(job_id, name, local, remote, runner)
         scripts = sorted(
             (local / JOB_DIRECTORY).glob(f"{jobscript.safe_name(name)}_*.sh")
         )
@@ -353,7 +404,7 @@ class Job:
                 waiting += f", expected start {details['start']}"
             rows.append(("waiting", waiting))
         elif details.get("elapsed"):
-            rows.append(("time", f"{details['elapsed']} of {details['limit']}"))
+            rows.append(("time", _time_used(details)))
         if state != "PENDING":
             done = self._safe_progress()
             if done is not None:
