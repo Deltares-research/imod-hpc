@@ -27,6 +27,9 @@ def test_to_remote_nested_mount_wins():
 def test_to_local():
     assert to_local("/p/project/run", {"P:/": "/p/"}) == Path("P:/project/run")
     assert to_local("/u/someone", {"P:/": "/p/"}) is None
+    # two local names of one share: the drive letter wins
+    both = {"//server.intra/": "/p/", "P:/": "/p/"}
+    assert to_local("/p/project/run", both) == Path("P:/project/run")
 
 
 @pytest.mark.parametrize(

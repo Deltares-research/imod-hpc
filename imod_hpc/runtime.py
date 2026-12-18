@@ -144,7 +144,7 @@ def timesteps(directory: str | Path) -> int:
     return sum(period_steps(directory))
 
 
-_SOLVING = re.compile(r"Solving:\s+Stress period:\s+(\d+)\s+Time step:\s+(\d+)")
+SOLVING = re.compile(r"Solving:\s+Stress period:\s+(\d+)\s+Time step:\s+(\d+)")
 
 
 def progress(log: str, directory: str | Path) -> float:
@@ -166,7 +166,7 @@ def progress(log: str, directory: str | Path) -> float:
     float
         0 if no time step was completed.
     """
-    found = _SOLVING.findall(log)
+    found = SOLVING.findall(log)
     if not found:
         return 0.0
     steps = period_steps(directory)

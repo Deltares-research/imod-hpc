@@ -33,4 +33,10 @@ First version, tested on the Deltares compute facility (HAL8) on 2026-12-18.
   ``imod-hpc check-script``): what may fail on the cluster, and whether it pays off.
 * Waiting for a job whose dependency failed stops: the job is cancelled and
   :class:`imod_hpc.JobFailed` names the failed job (it used to wait forever).
+* Follow jobs: ``imod-hpc status <job id>`` and :meth:`imod_hpc.Job.status` show
+  why a job waits and when it is expected to start, the time used, how many time
+  steps of a MODFLOW run are done and about how long it still takes, and the end of
+  the log; ``imod-hpc log <job id> --follow``, :meth:`imod_hpc.Job.follow` and
+  ``wait(follow=True)`` print the log as it grows; ``wait()`` prints the progress;
+  :meth:`imod_hpc.Job.from_id` picks up a job of an earlier session.
 * Roadmap: SURF Snellius, Azure and other clusters (:doc:`roadmap`).

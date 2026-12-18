@@ -28,7 +28,7 @@ from imod_hpc.partitions import (
     place,
     time_in_days,
 )
-from imod_hpc.paths import to_remote
+from imod_hpc.paths import to_local, to_remote
 
 JOB_DIRECTORY = ".imod-hpc"  # job scripts, inside the run folder
 
@@ -55,6 +55,93 @@ def remove_tree(path: Path, attempts: int = 5) -> bool:
             return True
         time.sleep(0.5 * (attempt + 1))
     return not path.exists()
+
+
+_TAIL_BYTES = 1 << 20
+
+
+def _progress(path: Path, directory: Path) -> float:
+    """Progress of a run from one log or listing, reading its end only if it can."""
+    if not path.is_file():
+        return 0.0
+    size = path.stat().st_size
+    with open(path, "rb") as f:
+        f.seek(max(0, size - _TAIL_BYTES))
+        text = f.read().decode(errors="replace")
+    if size > _TAIL_BYTES and not runtime.SOLVING.search(text):
+        text = path.read_text(errors="replace")
+    return runtime.progress(text, directory)
+
+
+def _hours_minutes(hours: float) -> str:
+    minutes = round(hours * 60)
+    return f"{minutes // 60}:{minutes % 60:02d}"
+
+
+def _describe_progress(done: float, job: "Job", details: dict[str, str]) -> str:
+    """For example "37 % (148 of 400 time steps), about 2:16 to go"."""
+    text = f"{done:.0%}"
+    try:
+        total = runtime.timesteps(job.local_dir)
+        text += f" ({round(done * total)} of {total} time steps)"
+    except (OSError, ValueError, IndexError, StopIteration):
+        pass
+    elapsed = details.get("elapsed")
+    if details.get("state") == "RUNNING" and elapsed and 0 < done < 1:
+        hours = time_in_days(elapsed) * 24
+        text += f", about {_hours_minutes(hours * (1 - done) / done)} to go"
+    return text
+
+
+def _pause(seconds: float, tail: "_LogTail | None") -> None:
+    """Sleep, printing the growing log meanwhile if ``tail`` is given."""
+    if tail is None:
+        time.sleep(seconds)
+        return
+    end = time.monotonic() + seconds
+    while True:
+        tail.print_new()
+        left = end - time.monotonic()
+        if left <= 0:
+            return
+        time.sleep(min(2.0, left))
+
+
+class _LogTail:
+    """Prints what was added to a job's log since the last call."""
+
+    def __init__(self, job: "Job", lines: int = 0) -> None:
+        self.job = job
+        self.path: Path | None = None
+        self.offset = 0
+        if lines:
+            text = job.log(lines)
+            if text:
+                print(text, flush=True)
+            self.path = job.log_path
+            self.offset = self.path.stat().st_size if self.path.is_file() else 0
+
+    def print_new(self) -> None:
+        path = self.job.log_path  # changes when the job is resubmitted
+        if path != self.path:
+            self.path, self.offset = path, 0
+        if not path.is_file():
+            return
+        size = path.stat().st_size
+        if size < self.offset:
+            self.offset = 0
+        if size == self.offset:
+            return
+        with open(path, "rb") as f:
+            f.seek(self.offset)
+            data = f.read(size - self.offset)
+        # Leave a partial last line, or a split character, for the next call.
+        end = data.rfind(b"\n") + 1
+        if end == 0:
+            return
+        self.offset += end
+        text = data[:end].decode(errors="replace").replace("\r\n", "\n")
+        print(text, end="", flush=True)
 
 
 @dataclass
@@ -185,12 +272,103 @@ class Job:
         submitted = (
             (self.local_dir / self.script).stat().st_mtime if self.script else 0.0
         )
-        texts = [self.log(None)] + [
-            path.read_text(errors="replace")
+        paths = [self.log_path] + [
+            path
             for path in self.local_dir.glob("mfsim*.lst")
             if path.stat().st_mtime >= submitted
         ]
-        return max(runtime.progress(text, self.local_dir) for text in texts)
+        return max(_progress(path, self.local_dir) for path in paths)
+
+    def _safe_progress(self) -> float | None:
+        """Progress, or None if the simulation's files cannot be read."""
+        try:
+            return self.progress()
+        except (OSError, ValueError, IndexError, StopIteration):
+            return None
+
+    @classmethod
+    def from_id(cls, job_id: str, cluster: Cluster | Config | None = None) -> "Job":
+        """
+        Return the Job of a job id, for example of a job submitted in an earlier
+        Python session or on the command line.
+
+        The run folder comes from Slurm and must be on a drive this machine sees.
+        """
+        runner = _cluster(cluster, {})
+        details = runner.details(job_id)
+        if not details:
+            raise ValueError(f"The cluster does not know job {job_id}")
+        remote = PurePosixPath(details["workdir"])
+        if runner.executor == "local":
+            local = Path(details["workdir"])
+        else:
+            local = to_local(remote, runner.config.paths["mounts"])
+        if local is None:
+            raise ValueError(
+                f"Job {job_id} runs in {remote}, which is not on a drive this machine "
+                "sees ([paths] mounts)"
+            )
+        name = details["name"]
+        logs = sorted(local.glob(f"*{job_id}.out")) if local.is_dir() else []
+        if logs:
+            log_name = logs[0].name[: -len(f"{job_id}.out")] + "%j.out"
+        else:
+            log_name = f"{jobscript.safe_name(name)}-%j.out"
+        scripts = sorted(
+            (local / JOB_DIRECTORY).glob(f"{jobscript.safe_name(name)}_*.sh")
+        )
+        script = f"{JOB_DIRECTORY}/{scripts[-1].name}" if scripts else None
+        return cls(
+            job_id, name, runner, local, remote, log_name=log_name, script=script
+        )
+
+    def status(self, lines: int = 10) -> str:
+        """
+        Return a report of the job: state, time used, progress of a MODFLOW 6
+        run, why a pending job waits, and the last ``lines`` lines of the log.
+        """
+        details = self.cluster.details(self.id)
+        state = details.get("state") or self.state()
+        text = f"Job {self.id} ({self.name}): {state}"
+        if details.get("partition"):
+            nodes = details["nodes"]
+            text += (
+                f" on {details['partition']}, {nodes} node{'s' * (nodes != '1')}, "
+                f"{details['cores']} cores"
+            )
+        rows = []
+        if state == "PENDING":
+            waiting = details.get("reason") or "-"
+            if details.get("start"):
+                waiting += f", expected start {details['start']}"
+            rows.append(("waiting", waiting))
+        elif details.get("elapsed"):
+            rows.append(("time", f"{details['elapsed']} of {details['limit']}"))
+        if state != "PENDING":
+            done = self._safe_progress()
+            if done is not None:
+                rows.append(("progress", _describe_progress(done, self, details)))
+        rows += [("folder", str(self.local_dir)), ("log", str(self.log_path))]
+        text += "".join(f"\n  {key + ':':10}{value}" for key, value in rows)
+        tail = self.log(lines) if lines else ""
+        if tail:
+            text += f"\n\nLast lines of the log:\n{tail}"
+        return text
+
+    def follow(self, poll_seconds: float | None = None, lines: int = 10) -> "Job":
+        """
+        Print the log as it grows, until the job is over.
+
+        Prints the last ``lines`` lines first. Ctrl-C stops following; the job
+        goes on. Python prints in a job appear at once with ``flush=True`` or
+        ``python -u``, else in batches.
+        """
+        poll = poll_seconds or self.cluster.config.wait.get("poll_seconds", 30)
+        tail = _LogTail(self, lines)
+        while not self.done():
+            _pause(poll, tail)
+        tail.print_new()
+        return self
 
     def longer_time(self, safety: float | None = None) -> str:
         """
@@ -295,9 +473,14 @@ class Job:
         check: bool = True,
         verbose: bool = True,
         resubmit: int | None = None,
+        follow: bool = False,
     ) -> "Job":
         """
         Wait until the job is over.
+
+        While a MODFLOW 6 run runs, ``verbose`` prints how many of its time steps
+        are done, each whole percent; ``follow`` prints the job log instead, as it
+        grows (as :meth:`follow`).
 
         A job killed at its time limit (TIMEOUT) is submitted again with a longer
         time (:meth:`resubmit`), and so is a job this job waits for. Staged results
@@ -311,10 +494,12 @@ class Job:
         check : bool, optional
             Raise :class:`JobFailed` unless the job completed.
         verbose : bool, optional
-            Print every change of state.
+            Print every change of state, and the progress of a MODFLOW 6 run.
         resubmit : int, optional
             Submit a job again at most this many times after a TIMEOUT; defaults
             to ``[wait] resubmit``. 0 never resubmits.
+        follow : bool, optional
+            Print the job log as it grows.
 
         Returns
         -------
@@ -325,12 +510,23 @@ class Job:
         if resubmit is None:
             resubmit = int(settings.get("resubmit", 0))
         last = None
+        percent = None
+        tail = _LogTail(self) if follow else None
         try:
             while True:
                 state = self.state()
                 if verbose and state != last:
                     print(f"imod-hpc: job {self.id} ({self.name}) {state}", flush=True)
                     last = state
+                if verbose and tail is None and state == "RUNNING":
+                    done = self._safe_progress()
+                    if done and int(done * 100) != percent:
+                        percent = int(done * 100)
+                        print(
+                            f"imod-hpc: job {self.id} ({self.name}) "
+                            f"{_describe_progress(done, self, {})}",
+                            flush=True,
+                        )
                 if state == "TIMEOUT" and len(self.history) < resubmit:
                     self.resubmit()
                     continue
@@ -342,7 +538,9 @@ class Job:
                     if not (resubmit and self._repair(resubmit)):
                         self._never_starts(check, verbose)
                         return self
-                time.sleep(poll)
+                _pause(poll, tail)
+            if tail is not None:
+                tail.print_new()
         except KeyboardInterrupt:
             if settings.get("cancel_on_interrupt", True):
                 print(f"imod-hpc: cancelling job {self.id}", flush=True)

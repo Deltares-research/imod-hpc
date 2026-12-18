@@ -5,8 +5,9 @@ Fake Slurm cluster and simulation folders for the tests.
 import re
 from pathlib import Path
 
-from imod_hpc.cluster import Cluster
+from imod_hpc.cluster import FINAL_STATES, Cluster
 from imod_hpc.config import Config, load_config
+from imod_hpc.paths import to_local
 
 MFSIM_SPLIT = """begin options
 end options
@@ -57,7 +58,8 @@ test|0/0/0/0
 class FakeCluster(Cluster):
     """
     Records the commands; sbatch gives job ids, sacct the state of ``states`` (by
-    job id) or else ``final_state``, squeue the reason of ``reasons``.
+    job id) or else ``final_state``, squeue the reason of ``reasons``, and the
+    details of a job submitted to it (running 0:30:00 of 1:00:00 unless over).
     """
 
     final_state = "COMPLETED"
@@ -69,6 +71,7 @@ class FakeCluster(Cluster):
         self.next_id = 100
         self.states: dict[str, str] = {}
         self.reasons: dict[str, str] = {}
+        self.submitted: dict[str, tuple[str, str]] = {}  # id: (name, workdir)
 
     def run(self, command: str, check: bool = True, timeout: float | None = 120) -> str:
         self.commands.append(command)
@@ -76,7 +79,16 @@ class FakeCluster(Cluster):
         job_id = job.group(1) if job else ""
         if command.startswith("sbatch"):
             self.next_id += 1
+            workdir = re.search(r"--chdir=(\S+)", command).group(1)
+            script = to_local(command.split()[-1], self.config.paths["mounts"])
+            found = (
+                re.search(r"--job-name=(\S+)", script.read_text()) if script else None
+            )
+            name = found.group(1) if found else "job"
+            self.submitted[str(self.next_id)] = (name, workdir)
             return f"{self.next_id}\n"
+        if "%Z" in command or "WorkDir" in command:
+            return self._details(job_id, command.startswith("sacct"))
         if command.startswith("sacct") and "State" in command:
             return f"{self.states.get(job_id, self.final_state)}\n"
         if command.startswith("squeue") and "%r" in command:
@@ -88,6 +100,19 @@ class FakeCluster(Cluster):
         if command.startswith("sinfo"):
             return SINFO
         return ""
+
+    def _details(self, job_id: str, sacct: bool) -> str:
+        if job_id not in self.submitted:
+            return ""
+        state = self.states.get(job_id, self.final_state)
+        if (state in FINAL_STATES) != sacct:  # squeue knows jobs in the queue only
+            return ""
+        name, workdir = self.submitted[job_id]
+        elapsed = {"PENDING": "0:00", "RUNNING": "30:00"}.get(state, "1:00:00")
+        reason = self.reasons.get(job_id, "None")
+        start = "2026-12-18T15:00:00" if state == "PENDING" else "N/A"
+        reason = "" if sacct else f"{reason}|"  # sacct gives no reason
+        return f"{name}|{state}|4vcpu|1|2|{elapsed}|1:00:00|{workdir}|{reason}{start}\n"
 
 
 def write_simulation(folder: Path, text: str = MFSIM_SPLIT) -> Path:

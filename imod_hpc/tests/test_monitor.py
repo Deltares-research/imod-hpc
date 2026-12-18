@@ -1,0 +1,162 @@
+"""Following jobs: details, status, progress while waiting, the log as it grows."""
+
+from pathlib import Path
+
+import pytest
+
+import imod_hpc
+from imod_hpc import cli, jobs
+from imod_hpc.tests.fakes import FakeCluster, write_simulation
+
+MFSIM = "begin timing\n  tdis6 sim.tdis\nend timing\nbegin models\n  gwf6 gwf.nam flow\nend models\n"
+TDIS = "begin perioddata\n  365.0 1 1.0\n  365.0 4 1.0\n  365.0 5 1.2\nend perioddata\n"
+SOLVING = "    Solving:  Stress period:     {}    Time step:     {}\n"
+
+
+def _simulation(folder: Path) -> Path:
+    write_simulation(folder, MFSIM)
+    (folder / "sim.tdis").write_text(TDIS)  # 10 time steps
+    return folder
+
+
+class SequenceCluster(FakeCluster):
+    """Gives the states of ``sequence`` one by one, then the last one."""
+
+    def __init__(self, sequence: list[str], on_state=None) -> None:
+        super().__init__()
+        self.sequence = sequence
+        self.on_state = on_state
+
+    def state(self, job_id: str) -> str:
+        state = self.sequence.pop(0) if len(self.sequence) > 1 else self.sequence[0]
+        if self.on_state:
+            self.on_state(state)
+        return state
+
+
+def test_details(shared):
+    cluster = FakeCluster()
+    job = imod_hpc.submit(_simulation(shared / "run"), cluster=cluster)
+    cluster.states[job.id] = "RUNNING"
+    details = cluster.details(job.id)
+    assert details["state"] == "RUNNING"
+    assert details["workdir"] == "/share/run"
+    assert details["reason"] == "" and details["start"] == ""
+    cluster.states[job.id] = "COMPLETED"
+    assert cluster.details(job.id)["elapsed"] == "1:00:00"  # from sacct
+    assert cluster.details("999") == {}
+
+
+def test_from_id(shared):
+    cluster = FakeCluster()
+    job = imod_hpc.submit(_simulation(shared / "run"), cluster=cluster)
+    found = jobs.Job.from_id(job.id, cluster)
+    assert found.local_dir == job.local_dir
+    assert str(found.remote_dir) == "/share/run"
+    assert found.name == job.name
+    assert found.log_name == job.log_name
+    assert found.script == job.script
+    with pytest.raises(ValueError, match="does not know job"):
+        jobs.Job.from_id("999", cluster)
+
+
+def test_status_running(shared):
+    cluster = FakeCluster()
+    job = imod_hpc.submit(_simulation(shared / "run"), cluster=cluster)
+    cluster.states[job.id] = "RUNNING"
+    job.log_path.write_text("start\n" + SOLVING.format(1, 1) + SOLVING.format(2, 4))
+    text = job.status()
+    assert f"Job {job.id} ({job.name}): RUNNING on 4vcpu, 1 node, 2 cores" in text
+    assert "time:     30:00 of 1:00:00" in text
+    # 4 of 10 steps in 30 minutes: 45 minutes to go
+    assert "progress: 40% (4 of 10 time steps), about 0:45 to go" in text
+    assert "Last lines of the log:\nstart\n" in text
+
+
+def test_status_pending(shared):
+    cluster = FakeCluster()
+    job = imod_hpc.submit(_simulation(shared / "run"), cluster=cluster)
+    cluster.states[job.id] = "PENDING"
+    cluster.reasons[job.id] = "Priority"
+    text = job.status()
+    assert "waiting:  Priority, expected start 2026-12-18T15:00:00" in text
+    assert "progress" not in text
+
+
+def test_progress_reads_the_end_of_a_long_log(shared, monkeypatch):
+    monkeypatch.setattr(jobs, "_TAIL_BYTES", 100)
+    folder = _simulation(shared / "run")
+    job = imod_hpc.submit(folder, cluster=FakeCluster())
+    job.log_path.write_text(SOLVING.format(2, 4) + "x" * 500 + "\n")
+    assert job.progress() == pytest.approx(0.4)  # not in the tail: whole file
+    job.log_path.write_text("x" * 500 + "\n" + SOLVING.format(3, 1))
+    assert job.progress() == pytest.approx(0.5)
+
+
+def test_wait_prints_progress(shared, capsys):
+    folder = _simulation(shared / "run")
+    cluster = SequenceCluster(["RUNNING", "RUNNING", "RUNNING", "COMPLETED"])
+    job = imod_hpc.submit(folder, cluster=cluster)
+    steps = iter([(1, 1), (2, 1), (2, 1), (3, 5)])
+
+    def write_log(state):
+        if state == "RUNNING":
+            with open(job.log_path, "a") as f:
+                f.write(SOLVING.format(*next(steps)))
+
+    cluster.on_state = write_log
+    job.wait()
+    out = capsys.readouterr().out
+    assert out.count("RUNNING") == 1
+    assert "10% (1 of 10 time steps)" in out
+    assert "0%" not in out.replace("10%", "")  # no progress line before a step is done
+    assert out.count("10%") == 1  # printed once per percent
+    assert "COMPLETED" in out
+
+
+def test_wait_follow_prints_the_log(shared, capsys):
+    folder = write_simulation(shared / "run")
+    cluster = SequenceCluster(["PENDING", "RUNNING", "RUNNING", "COMPLETED"])
+    job = imod_hpc.submit(folder, cluster=cluster)
+    lines = iter(["building\n", "half", " a line\n", "done\n"])
+
+    def write_log(state):
+        with open(job.log_path, "a") as f:
+            f.write(next(lines, ""))
+
+    cluster.on_state = write_log
+    job.wait(follow=True, verbose=False)
+    assert capsys.readouterr().out == "building\nhalf a line\ndone\n"
+
+
+def test_follow(shared, capsys):
+    folder = write_simulation(shared / "run")
+    cluster = SequenceCluster(["RUNNING", "RUNNING", "COMPLETED"])
+    job = imod_hpc.submit(folder, cluster=cluster)
+    job.log_path.write_text("one\ntwo\nthree\n")
+    lines = iter(["four\n", "five\n"])
+
+    def write_log(state):
+        with open(job.log_path, "a") as f:
+            f.write(next(lines, ""))
+
+    cluster.on_state = write_log
+    job.follow(poll_seconds=0.01, lines=2)
+    assert capsys.readouterr().out == "two\nthree\nfour\nfive\n"
+
+
+def test_cli_status_and_log(shared, capsys, monkeypatch):
+    cluster = FakeCluster()
+    monkeypatch.setattr(cli, "Cluster", lambda config: cluster)
+    job = imod_hpc.submit(_simulation(shared / "run"), cluster=cluster)
+    job.log_path.write_text("first\nsecond\n")
+    assert cli.main(["status", job.id, "-n", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "COMPLETED" in out and "second" in out and "first" not in out
+    assert cli.main(["log", job.id, "-n", "0"]) == 0
+    assert capsys.readouterr().out == "first\nsecond\n"
+    assert cli.main(["log", job.id, "--follow"]) == 0
+    assert "second" in capsys.readouterr().out
+    assert cli.main(["log", "999"]) == 1
+    assert cli.main(["status", "999"]) == 0
+    assert "does not know job 999" in capsys.readouterr().out

@@ -222,11 +222,16 @@ at most 30 minutes. For real runs leave ``partition`` out (imod-hpc chooses).
 Step 9: follow your job
 -----------------------
 
-* ``job.state()`` in Python, or ``imod-hpc status <job id>``: PENDING (waiting),
-  RUNNING, COMPLETED or FAILED.
+* ``imod-hpc status <job id>``, or ``print(job.status())`` in Python: PENDING
+  (waiting: why, and Slurm's expected start), RUNNING, COMPLETED or FAILED; the time
+  used of the time limit; how many time steps of the MODFLOW run are done, and
+  about how long it still takes; the last lines of the job log.
 * ``imod-hpc status``: all your jobs in the queue.
 * The job log ``imodhpc_<folder>-<job id>.out`` in the model folder: what the job
-  printed, including the MODFLOW output. ``job.log()`` shows its last lines.
+  printed, including the MODFLOW output. ``job.log()`` shows its last lines,
+  ``imod-hpc log <job id> --follow`` (or ``job.follow()``) prints it as it grows.
+* ``job.wait()`` prints the progress of a MODFLOW run, each whole percent;
+  ``job.wait(follow=True)`` or ``--follow`` prints the log instead.
 * The Slurm overview page of the facility, ``https://hpcjobs.directory.intra``, shows
   all nodes and jobs.
 * Stop a job with ``job.cancel()`` or ``imod-hpc cancel <job id>``.

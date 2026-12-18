@@ -52,8 +52,15 @@ Submit and follow
     job.state()          # PENDING, RUNNING, COMPLETED, FAILED, ...
     job.done()           # over, successful or not?
     job.log()            # last lines of the job log
+    print(job.status())  # state, time used, progress, why it waits, end of the log
+    job.progress()       # share of the MODFLOW time steps done
+    job.follow()         # print the log as it grows, until the job is over
     job.wait()           # block until done; raises JobFailed unless COMPLETED
     job.cancel()
+
+A job of an earlier session: ``imod_hpc.Job.from_id("316310")``. ``job.wait()``
+prints the progress of a MODFLOW run each whole percent; ``job.wait(follow=True)``
+(``--follow`` on the command line) prints the job log as it grows instead.
 
 :func:`imod_hpc.run` submits and waits in one call, like ``simulation.run()``.
 
@@ -119,7 +126,8 @@ Command line
     imod-hpc check [--dir P:\...] [--submit]    health check
     imod-hpc submit <folder> [--partition ...] [--time ...] [--ntasks N] [--after ID] [--wait]
     imod-hpc command "<shell command>" --folder <folder> [--cpus N] [--module NAME]
-    imod-hpc status [job id] [--all]
+    imod-hpc status [job id] [--all] [-n LINES]  the queue, or one job in detail
+    imod-hpc log <job id> [-n LINES] [--follow]  the job log; --follow as it grows
     imod-hpc cancel <job id>
     imod-hpc config                              the settings in force, and their files
     imod-hpc profiles                            the available profiles

@@ -72,7 +72,9 @@ def to_local(path: str | PurePosixPath, mounts: dict[str, str]) -> Path | None:
         None if the path is not inside a mount.
     """
     text = str(path)
-    pairs = sorted(_mount_pairs(mounts), key=lambda pair: -len(pair[1]))
+    # Longest cluster prefix first; of equal ones the shortest local prefix, so
+    # that a drive letter (P:/) wins over its UNC path.
+    pairs = sorted(_mount_pairs(mounts), key=lambda pair: (-len(pair[1]), len(pair[0])))
     for local, remote in pairs:
         if (text + "/").startswith(remote):
             rest = text[len(remote) :] if len(text) >= len(remote) else ""

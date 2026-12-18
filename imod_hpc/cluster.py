@@ -135,6 +135,45 @@ class Cluster:
         out = self.run(f"squeue -h -j {job_id} -o %T", check=False).strip()
         return out.splitlines()[0] if out else "UNKNOWN"
 
+    def details(self, job_id: str) -> dict[str, str]:
+        """
+        Return the details of a job, from ``squeue`` while it is in the queue,
+        else from ``sacct``.
+
+        Returns
+        -------
+        dict
+            ``name``, ``state``, ``partition``, ``nodes``, ``cores``, ``elapsed``,
+            ``limit`` (Slurm times), ``workdir`` (cluster path), ``reason`` (why
+            a pending job waits) and ``start`` (expected or actual start); empty
+            if the cluster does not know the job.
+        """
+        keys = ("name", "state", "partition", "nodes", "cores", "elapsed", "limit")
+        keys += ("workdir", "reason", "start")
+        fmt = "%j|%T|%P|%D|%C|%M|%l|%Z|%r|%S"
+        out = self.run(f"squeue -h -j {job_id} -o '{fmt}'", check=False).strip()
+        if not out:
+            # A job that is over waits for nothing: no reason.
+            fields = "JobName,State,Partition,NNodes,NCPUS,Elapsed,Timelimit"
+            fields += ",WorkDir,Start"
+            out = self.run(f"sacct -j {job_id} -X -n -P -o {fields}", check=False)
+            out = "\n".join(
+                f"{line.rsplit('|', 1)[0]}||{line.rsplit('|', 1)[-1]}"
+                for line in out.strip().splitlines()
+            )
+        if not out:
+            return {}
+        values = out.splitlines()[0].split("|")
+        if len(values) != len(keys):
+            return {}
+        found = dict(zip(keys, (value.strip() for value in values), strict=True))
+        # sacct: "CANCELLED by 1234", "COMPLETED+"
+        found["state"] = (found["state"].split() or [""])[0].rstrip("+")
+        for key in ("reason", "start"):
+            if found[key] in ("None", "N/A", "Unknown"):
+                found[key] = ""
+        return found
+
     def partitions(self, refresh: bool = False) -> list[Partition]:
         """
         Return the partitions of the cluster.

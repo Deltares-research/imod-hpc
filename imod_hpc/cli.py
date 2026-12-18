@@ -15,7 +15,7 @@ from typing import Any
 from imod_hpc import __version__
 from imod_hpc.cluster import Cluster
 from imod_hpc.config import list_profiles, load_config
-from imod_hpc.jobs import JobFailed, submit, submit_command
+from imod_hpc.jobs import Job, JobFailed, submit, submit_command
 from imod_hpc.pythonjob import submit_python
 
 
@@ -39,6 +39,11 @@ def _add_job_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--after", help="start after this job id succeeded")
     parser.add_argument(
         "--wait", action="store_true", help="wait until the job is done"
+    )
+    parser.add_argument(
+        "--follow",
+        action="store_true",
+        help="wait, and print the job log as it grows",
     )
     parser.add_argument("--config", help="extra settings file")
 
@@ -120,9 +125,27 @@ def main(argv: list[str] | None = None) -> int:
         "--no-queue", dest="queue", action="store_false", help="do not read the queue"
     )
     p.add_argument("--config")
-    p = sub.add_parser("status", help="state of a job, or the queue")
+    p = sub.add_parser(
+        "status",
+        help="the queue, or of one job: state, time used, progress, end of its log",
+    )
     p.add_argument("job_id", nargs="?")
     p.add_argument("--all", action="store_true", help="all users")
+    p.add_argument(
+        "-n", "--lines", type=int, default=10, help="lines of the log (default 10)"
+    )
+    p.add_argument("--config")
+    p = sub.add_parser("log", help="the log of a job")
+    p.add_argument("job_id")
+    p.add_argument(
+        "-n", "--lines", type=int, default=50, help="last lines (default 50, 0: all)"
+    )
+    p.add_argument(
+        "-f",
+        "--follow",
+        action="store_true",
+        help="go on printing as the log grows, until the job is over (Ctrl-C stops)",
+    )
     p.add_argument("--config")
     p = sub.add_parser("cancel", help="cancel a job")
     p.add_argument("job_id")
@@ -175,7 +198,27 @@ def main(argv: list[str] | None = None) -> int:
             failed = failed or result.status == FAIL
         return 1 if failed else 0
     if args.command == "status":
-        print(cluster.state(args.job_id) if args.job_id else cluster.queue(args.all))
+        if not args.job_id:
+            print(cluster.queue(args.all))
+            return 0
+        try:
+            print(Job.from_id(args.job_id, cluster).status(args.lines))
+        except ValueError as error:  # unknown job, or a folder this machine cannot see
+            print(f"{cluster.state(args.job_id)}\n{error}")
+        return 0
+    if args.command == "log":
+        try:
+            job = Job.from_id(args.job_id, cluster)
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 1
+        if not args.follow:
+            print(job.log(args.lines or None))
+            return 0
+        try:
+            job.follow(lines=args.lines)
+        except KeyboardInterrupt:
+            pass
         return 0
     if args.command == "cancel":
         cluster.cancel(args.job_id)
@@ -212,9 +255,9 @@ def main(argv: list[str] | None = None) -> int:
             **_settings(args),
         )
     print(f"Submitted job {job.id} ({job.name}), log {job.log_path}")
-    if args.wait:
+    if args.wait or args.follow:
         try:
-            job.wait()
+            job.wait(follow=args.follow)
         except JobFailed as error:
             print(error, file=sys.stderr)
             return 1

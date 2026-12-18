@@ -77,8 +77,9 @@ model folder.
     Give ``memory_gb``, or a partition with more memory per node.
 
 **The job stays PENDING**
-    The cluster is busy, or a node is being started (minutes). ``imod-hpc status``
-    shows the reason in the last column. ``(Dependency)`` means it waits for the job
+    The cluster is busy, or a node is being started (minutes). ``imod-hpc status
+    <job id>`` shows the reason and Slurm's expected start; ``imod-hpc status`` the
+    reason of all your jobs in the last column. ``(Dependency)`` means it waits for the job
     it was chained to.
 
 Other
@@ -87,6 +88,11 @@ Other
 **Ctrl-C while waiting cancels my job**
     That is the default. Set ``[wait] cancel_on_interrupt = false`` to keep the job
     running; follow it later with ``imod-hpc status <job id>``.
+
+**The log stays empty, or grows in bursts**
+    Programs write their output to a file in blocks. MODFLOW's progress is read from
+    ``mfsim.lst`` as well, which MODFLOW writes as it goes. In a Python job, use
+    ``print(..., flush=True)``, or ``python -u``.
 
 **Empty folders left in the staging folder**
     A failed or interrupted staged run leaves its copy there. Remove it by hand.
