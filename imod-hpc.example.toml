@@ -31,6 +31,8 @@ setup = []                      # extra shell lines before the run
 [wait]
 poll_seconds = 30
 cancel_on_interrupt = true
+resubmit = 2                    # resubmit a job killed at its time limit, at most twice
+resubmit_safety = 1.25          # longer time = extrapolated run time x this
 
 # A profile overrides any of the sections above, for example a VM in the cloud:
 # [profiles.azure-vm.cluster]

@@ -19,3 +19,8 @@ First version, tested on the Deltares compute facility (HAL8) on 2026-12-18.
   limits checked before submission.
 * Profiles (``hal8``, ``hal9``, your own) and a health check (``imod-hpc check``).
 * Command line ``imod-hpc``.
+* Run time estimate and advice on the number of cores (:func:`imod_hpc.estimate`,
+  :func:`imod_hpc.advise`, ``imod-hpc estimate``, ``time="auto"``), calibrated on
+  HAL8 or on a reference run.
+* Jobs that run out of time are resubmitted with a longer time, from how far they
+  got (``[wait] resubmit``); jobs waiting for them follow.

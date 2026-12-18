@@ -172,6 +172,52 @@ class Cluster:
         """Cancel a job."""
         self.run(f"scancel {job_id}", check=False)
 
+    def update(self, job_id: str, **fields: str) -> None:
+        """
+        Change a pending job, for example ``update(id, TimeLimit="2-00:00:00")``.
+
+        Slurm lets users change their pending jobs only: the time limit of a
+        running job can only be changed by the administrators.
+        """
+        settings = " ".join(
+            f"{key}={shlex.quote(value)}" for key, value in fields.items()
+        )
+        self.run(f"scontrol update JobId={job_id} {settings}")
+
+    def reason(self, job_id: str) -> str:
+        """Return why a pending job waits (``squeue`` reason), or "" if it does not."""
+        return self.run(f"squeue -h -j {job_id} -o %r", check=False).strip()
+
+    def load(self) -> dict[str, dict[str, int]]:
+        """
+        Return the use of each partition now.
+
+        Returns
+        -------
+        dict
+            Per partition: ``idle_cores``, ``total_cores`` (of the nodes that exist
+            now: on HAL8 nodes are created on demand) and ``pending`` (jobs waiting
+            in its queue).
+        """
+        found: dict[str, dict[str, int]] = {}
+        for line in self.run('sinfo -h -o "%P|%C"', check=False).splitlines():
+            fields = line.strip().split("|")
+            if len(fields) != 2 or fields[1].count("/") != 3:
+                continue
+            _, idle, _, total = (int(x) for x in fields[1].split("/"))
+            entry = found.setdefault(
+                fields[0].rstrip("*"), {"idle_cores": 0, "total_cores": 0, "pending": 0}
+            )
+            entry["idle_cores"] += idle
+            entry["total_cores"] += total
+        for line in self.run("squeue -h -t PD -o %P", check=False).splitlines():
+            for name in line.strip().split(","):
+                if name:
+                    found.setdefault(
+                        name, {"idle_cores": 0, "total_cores": 0, "pending": 0}
+                    )["pending"] += 1
+        return found
+
     def queue(self, all_users: bool = False) -> str:
         """Return the queue, of this user or of all users."""
         fmt = "%.10i %.10P %.30j %.10u %.10T %.12M %.12l %.5D %R"

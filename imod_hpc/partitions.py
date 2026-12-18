@@ -164,6 +164,19 @@ def time_in_days(time: str) -> float:
     return days + (hours * 3600.0 + minutes * 60.0 + seconds) / 86400.0
 
 
+def format_time(hours: float) -> str:
+    """
+    Return a Slurm time (``d-hh:mm:ss``) of at least ``hours``, rounded up.
+
+    Below a day to whole quarters of an hour, above a day to whole hours.
+    """
+    step = 0.25 if hours < 24 else 1.0
+    hours = max(step, math.ceil(hours / step - 1e-9) * step)
+    minutes = round(hours * 60)
+    days, minutes = divmod(minutes, 24 * 60)
+    return f"{days}-{minutes // 60:02d}:{minutes % 60:02d}:00"
+
+
 def choose(
     ntasks: int,
     memory_gb: float = 0.0,

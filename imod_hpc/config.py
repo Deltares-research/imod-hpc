@@ -55,7 +55,10 @@ DEFAULTS: dict[str, Any] = {
     },
     "job": {
         "partition": "auto",  # or the name of a partition
-        "time": "1-00:00:00",  # Slurm --time: always give a realistic estimate
+        # Slurm --time: the job is killed when it runs out. "auto": estimated from
+        # the model (imod_hpc.estimate), better with a reference run.
+        "time": "1-00:00:00",
+        "reference": "",  # with time "auto": folder of a finished similar run
         "memory_gb": 0,  # 0: no requirement beyond what the cores bring
         # Modules to load. A name with * or ? is a pattern: the job loads the
         # newest matching module available on the compute node (and logs which),
@@ -79,6 +82,12 @@ DEFAULTS: dict[str, Any] = {
     "wait": {
         "poll_seconds": 30,
         "cancel_on_interrupt": True,  # Ctrl-C while waiting cancels the job
+        # A job killed at its time limit is submitted again with a longer time, at
+        # most this many times (0: never). MODFLOW 6 starts again from the start.
+        "resubmit": 2,
+        # The longer time: the time the whole run would take, extrapolated from
+        # the share of the time steps done, times this factor.
+        "resubmit_safety": 1.25,
     },
 }
 

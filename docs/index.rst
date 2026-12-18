@@ -26,6 +26,7 @@ your first finished job, step by step.
 
    getting_started
    user_guide
+   time
    settings
    hal8
    troubleshooting

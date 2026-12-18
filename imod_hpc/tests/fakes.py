@@ -2,6 +2,7 @@
 Fake Slurm cluster and simulation folders for the tests.
 """
 
+import re
 from pathlib import Path
 
 from imod_hpc.cluster import Cluster
@@ -45,8 +46,19 @@ test|0|0|30:00
 """
 
 
+# sinfo -h -o "%P|%C" (allocated/idle/other/total cores)
+SINFO_CORES = """16vcpu|656/0/0/656
+16vcpu|0/0/32/32
+4vcpu|88/8/0/96
+test|0/0/0/0
+"""
+
+
 class FakeCluster(Cluster):
-    """Records the commands; sbatch gives job ids, sacct the state in ``states``."""
+    """
+    Records the commands; sbatch gives job ids, sacct the state of ``states`` (by
+    job id) or else ``final_state``, squeue the reason of ``reasons``.
+    """
 
     final_state = "COMPLETED"
 
@@ -55,14 +67,24 @@ class FakeCluster(Cluster):
         self.executor = "ssh"
         self.commands: list[str] = []
         self.next_id = 100
+        self.states: dict[str, str] = {}
+        self.reasons: dict[str, str] = {}
 
     def run(self, command: str, check: bool = True, timeout: float | None = 120) -> str:
         self.commands.append(command)
+        job = re.search(r"-j (\d+)", command)
+        job_id = job.group(1) if job else ""
         if command.startswith("sbatch"):
             self.next_id += 1
             return f"{self.next_id}\n"
         if command.startswith("sacct") and "State" in command:
-            return f"{self.final_state}\n"
+            return f"{self.states.get(job_id, self.final_state)}\n"
+        if command.startswith("squeue") and "%r" in command:
+            return self.reasons.get(job_id, "")
+        if command.startswith("squeue -h -t PD"):
+            return "16vcpu\n16vcpu\n44vcpu\n"
+        if command.startswith('sinfo -h -o "%P|%C"'):
+            return SINFO_CORES
         if command.startswith("sinfo"):
             return SINFO
         return ""

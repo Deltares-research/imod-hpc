@@ -8,12 +8,27 @@ import numpy as np
 import xarray as xr
 
 
-def box(name: str = "box") -> Any:
+def box(
+    name: str = "box",
+    nlay: int = 4,
+    nrow: int = 30,
+    ncol: int = 40,
+    nper: int = 10,
+) -> Any:
     """
-    Return a small MODFLOW 6 simulation of flow and chloride transport.
+    Return a MODFLOW 6 simulation of flow and chloride transport in a box.
 
-    A box of 4 x 30 x 40 cells of 100 m: sea water enters from the west, fresh
-    recharge infiltrates on top, 10 yearly stress periods. Runs in about a second.
+    Cells of 100 m by 100 m by 10 m: sea water enters from the west, fresh recharge
+    infiltrates on top, yearly stress periods. The default (4 x 30 x 40 cells, 10
+    periods) runs in about a second.
+
+    Parameters
+    ----------
+    name : str, optional
+    nlay, nrow, ncol : int, optional
+        Number of layers, rows and columns.
+    nper : int, optional
+        Number of yearly stress periods.
 
     Returns
     -------
@@ -21,7 +36,7 @@ def box(name: str = "box") -> Any:
     """
     import imod
 
-    nlay, nrow, ncol, cell = 4, 30, 40, 100.0
+    cell = 100.0
     layer = np.arange(1, nlay + 1)
     y = np.arange(nrow * cell, 0.0, -cell) - 0.5 * cell
     x = np.arange(0.0, ncol * cell, cell) + 0.5 * cell
@@ -34,7 +49,7 @@ def box(name: str = "box") -> Any:
         )
 
     idomain = grid(1).astype(int)
-    bottom = xr.DataArray([-10.0, -20.0, -30.0, -40.0], {"layer": layer}, ("layer",))
+    bottom = xr.DataArray(-10.0 * layer, {"layer": layer}, ("layer",))
     head = grid(np.nan)
     head[:, :, 0] = 0.0
     conc = grid(np.nan)
@@ -81,7 +96,8 @@ def box(name: str = "box") -> Any:
     simulation["t_cl"] = gwt
     simulation["s_cl"] = imod.mf6.SolutionPresetModerate(modelnames=["t_cl"])
     times = [
-        np.datetime64("2000-01-01") + np.timedelta64(365 * i, "D") for i in range(11)
+        np.datetime64("2000-01-01") + np.timedelta64(365 * i, "D")
+        for i in range(nper + 1)
     ]
     simulation.create_time_discretization(additional_times=times)
     return simulation

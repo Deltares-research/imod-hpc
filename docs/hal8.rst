@@ -50,7 +50,7 @@ Responsible use
 From "Before you start !":
 
 * Always give a realistic ``time``: the job and its node are removed when it runs
-  out.
+  out (see :doc:`time`).
 * The cores you ask for should be busy: the load of a job should be close to its
   number of cores. A serial model on a 24-core node wastes 23 cores.
 * At most about 240 cores at a time per project.

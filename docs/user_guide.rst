@@ -167,8 +167,10 @@ Choosing partition, cores and time
 * ``partition="auto"`` (default) takes the smallest node with enough cores (and
   ``memory_gb``, if given), from the partitions Slurm reports. ``test`` is for short
   trials (at most 30 minutes).
-* ``time`` is required in practice: the job is killed when it runs out. Give a
-  realistic estimate with some margin, ``"days-hours:minutes:seconds"``. A time
-  beyond the partition's limit is refused before submission.
+* ``time`` is a hard limit: the job is killed when it runs out. Give a realistic
+  estimate with some margin, ``"days-hours:minutes:seconds"``, or ``"auto"`` to let
+  imod-hpc estimate it. A time beyond the partition's limit is refused before
+  submission. A job that runs out of time is resubmitted with a longer time while
+  you wait for it. See :doc:`time`, also for choosing the number of cores.
 * ``memory_gb`` if a run needs more memory than its cores bring (for example a
   large serial model: ``1vcpu`` nodes have 7.9 GB).

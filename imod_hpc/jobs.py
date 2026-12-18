@@ -10,6 +10,7 @@ over.
 """
 
 import dataclasses
+import re
 import shutil
 import time
 from dataclasses import dataclass, field
@@ -17,10 +18,16 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from imod_hpc import jobscript, mf6
+from imod_hpc import jobscript, mf6, runtime
 from imod_hpc.cluster import FINAL_STATES, Cluster
 from imod_hpc.config import Config, load_config
-from imod_hpc.partitions import Placement, check_time, place
+from imod_hpc.partitions import (
+    Placement,
+    check_time,
+    format_time,
+    place,
+    time_in_days,
+)
 from imod_hpc.paths import to_remote
 
 JOB_DIRECTORY = ".imod-hpc"  # job scripts, inside the run folder
@@ -70,6 +77,17 @@ class Job:
         The original folder, if the run was copied to the staging folder.
     log_name : str
         Name of the log file in ``local_dir``; ``%j`` is the job id.
+    script : str, optional
+        The job script, relative to ``local_dir``.
+    after : list of Job or str
+        The jobs this job waits for.
+    dependents : list of Job
+        Jobs that wait for this job.
+    history : list of tuple
+        Earlier submissions of this job: (job id, final state, time limit).
+
+    A job that is resubmitted (:meth:`resubmit`) keeps its Job object: ``id`` is
+    the newest submission.
     """
 
     id: str
@@ -79,6 +97,10 @@ class Job:
     remote_dir: PurePosixPath
     staged_from: Path | None = None
     log_name: str = "slurm-%j.out"
+    script: str | None = None
+    after: list["Job | str"] = field(default_factory=list, repr=False)
+    dependents: list["Job"] = field(default_factory=list, repr=False)
+    history: list[tuple[str, str, str]] = field(default_factory=list)
     _final_state: str | None = field(default=None, repr=False)
 
     def state(self) -> str:
@@ -114,17 +136,173 @@ class Job:
         """Cancel the job."""
         self.cluster.cancel(self.id)
 
+    def _script_text(self) -> str:
+        if self.script is None:
+            raise ValueError(f"Job {self.id} has no job script of imod-hpc")
+        return (self.local_dir / self.script).read_text()
+
+    def _sbatch_option(self, option: str) -> str | None:
+        match = re.search(
+            rf"^#SBATCH --{option}=(\S+)", self._script_text(), re.MULTILINE
+        )
+        return match.group(1) if match else None
+
+    @property
+    def time_limit(self) -> str | None:
+        """The time limit of the job script (``--time``)."""
+        return self._sbatch_option("time")
+
+    def set_time(self, time: str) -> None:
+        """
+        Change the time limit of the job while it is pending.
+
+        Slurm does not let users change the time of a running job (on HAL8 the
+        servicedesk can).
+        """
+        self.cluster.update(self.id, TimeLimit=time)
+        if self.script is not None:
+            path = self.local_dir / self.script
+            text = re.sub(
+                r"^#SBATCH --time=\S+",
+                f"#SBATCH --time={time}",
+                path.read_text(),
+                flags=re.MULTILINE,
+            )
+            with open(path, "w", newline="\n") as f:
+                f.write(text)
+
+    def progress(self) -> float | None:
+        """
+        Return the share of the MODFLOW time steps done, from the log.
+
+        None for a job that does not run a MODFLOW 6 simulation in its folder.
+        """
+        if not (self.local_dir / "mfsim.nam").is_file():
+            return None
+        # The screen output in the log is buffered and can be lost when the job
+        # is killed; the simulation listing files are written as the run goes.
+        # Listings older than the job script are from an earlier run.
+        submitted = (
+            (self.local_dir / self.script).stat().st_mtime if self.script else 0.0
+        )
+        texts = [self.log(None)] + [
+            path.read_text(errors="replace")
+            for path in self.local_dir.glob("mfsim*.lst")
+            if path.stat().st_mtime >= submitted
+        ]
+        return max(runtime.progress(text, self.local_dir) for text in texts)
+
+    def longer_time(self, safety: float | None = None) -> str:
+        """
+        Return the time a timed-out job needs, from how far it got.
+
+        The time limit divided by the share of the time steps done is the time
+        of the whole run; times ``safety`` (``[wait] resubmit_safety``), and at
+        least 1.5 times the old limit. Without progress (not a MODFLOW run, or no
+        time step done): twice the old limit.
+
+        Raises
+        ------
+        JobFailed
+            If the run needs more than the time limit of its partition.
+        """
+        safety = safety or self.cluster.config.wait.get("resubmit_safety", 1.25)
+        old = time_in_days(self.time_limit or "0") * 24.0
+        done = self.progress()
+        if done:
+            needed = old / done
+            hours = max(needed * safety, 1.5 * old)
+        else:
+            needed, hours = 0.0, 2.0 * old
+        partition = self._sbatch_option("partition")
+        known = {p.name: p for p in self.cluster.partitions()}
+        if partition in known and hours > known[partition].max_days * 24.0:
+            limit = known[partition].max_days * 24.0
+            if needed >= limit or old >= limit:
+                raise JobFailed(
+                    f"Job {self.id} ({self.name}) needs about {needed or hours:.1f} hours, "
+                    f"more than the limit of partition {partition} ({limit:g} hours). "
+                    "Use more cores (split the model), a partition with a longer limit, "
+                    "or split the run in time and chain the parts (imod_hpc.chain)."
+                )
+            hours = limit
+        return format_time(hours)
+
+    def resubmit(self, time: str | None = None) -> "Job":
+        """
+        Submit the job again, with a longer time.
+
+        MODFLOW 6 cannot continue a run: the run starts from the start again.
+        Jobs waiting for this job (submitted with ``after``) now wait for the new
+        submission.
+
+        Parameters
+        ----------
+        time : str, optional
+            The new time limit; defaults to :meth:`longer_time`.
+
+        Returns
+        -------
+        Job
+            This job, with the id of the new submission.
+        """
+        time = time or self.longer_time()
+        text = re.sub(
+            r"^#SBATCH --time=\S+",
+            f"#SBATCH --time={time}",
+            self._script_text(),
+            flags=re.MULTILINE,
+        )
+        relative = _write_script(self.local_dir, self.name, text)
+        old_id, old_state, old_time = self.id, self.state(), self.time_limit or ""
+        self.id = self.cluster.sbatch(
+            f"{self.remote_dir}/{relative}",
+            str(self.remote_dir),
+            dependency(*self.after) if self.after else None,
+        )
+        self.script = relative
+        self._final_state = None
+        self.history.append((old_id, old_state, old_time))
+        print(
+            f"imod-hpc: job {old_id} ({self.name}) ended {old_state} after {old_time}; "
+            f"submitted again as job {self.id} with time {time}",
+            flush=True,
+        )
+        for job in self.dependents:
+            if job.state() == "PENDING":
+                job.cluster.update(job.id, Dependency=dependency(*job.after) or "")
+        return self
+
+    def _repair(self, resubmit: int) -> bool:
+        """
+        Resubmit timed-out jobs this job waits for; return whether any was.
+        """
+        repaired = False
+        for parent in self.after:
+            if not isinstance(parent, Job):
+                continue
+            state = parent.state()
+            if state == "TIMEOUT" and len(parent.history) < resubmit:
+                parent.resubmit()
+                repaired = True
+            elif state == "PENDING":
+                repaired = parent._repair(resubmit) or repaired
+        return repaired
+
     def wait(
         self,
         poll_seconds: float | None = None,
         check: bool = True,
         verbose: bool = True,
+        resubmit: int | None = None,
     ) -> "Job":
         """
         Wait until the job is over.
 
-        Staged results are copied back. Ctrl-C cancels the job if ``[wait]
-        cancel_on_interrupt`` is true.
+        A job killed at its time limit (TIMEOUT) is submitted again with a longer
+        time (:meth:`resubmit`), and so is a job this job waits for. Staged results
+        are copied back. Ctrl-C cancels the job if ``[wait] cancel_on_interrupt``
+        is true.
 
         Parameters
         ----------
@@ -134,6 +312,9 @@ class Job:
             Raise :class:`JobFailed` unless the job completed.
         verbose : bool, optional
             Print every change of state.
+        resubmit : int, optional
+            Submit a job again at most this many times after a TIMEOUT; defaults
+            to ``[wait] resubmit``. 0 never resubmits.
 
         Returns
         -------
@@ -141,6 +322,8 @@ class Job:
         """
         settings = self.cluster.config.wait
         poll = poll_seconds or settings.get("poll_seconds", 30)
+        if resubmit is None:
+            resubmit = int(settings.get("resubmit", 0))
         last = None
         try:
             while True:
@@ -148,8 +331,17 @@ class Job:
                 if verbose and state != last:
                     print(f"imod-hpc: job {self.id} ({self.name}) {state}", flush=True)
                     last = state
+                if state == "TIMEOUT" and len(self.history) < resubmit:
+                    self.resubmit()
+                    continue
                 if state in FINAL_STATES:
                     break
+                if (
+                    state == "PENDING"
+                    and resubmit
+                    and "DependencyNeverSatisfied" in self.cluster.reason(self.id)
+                ):
+                    self._repair(resubmit)
                 time.sleep(poll)
         except KeyboardInterrupt:
             if settings.get("cancel_on_interrupt", True):
@@ -202,6 +394,10 @@ def dependency(*jobs: Job | str | None, kind: str = "afterok") -> str | None:
 
 def _placement(cluster: Cluster, cores: int) -> Placement:
     job = cluster.config.job
+    if job["time"] == "auto":
+        raise ValueError(
+            'time="auto" estimates MODFLOW 6 simulations only: give a time for other jobs'
+        )
     candidates = (
         cluster.auto_partitions()
         if job["partition"] == "auto"
@@ -326,7 +522,14 @@ def submit_script(
     name = name or Path(folder).name
     relative = _write_script(local, name, script)
     job_id = runner.sbatch(f"{remote}/{relative}", str(remote), _dependency(after))
-    return Job(job_id, name, runner, local, remote, staged, log_name)
+    parents: list[Job | str] = []
+    if after is not None and not (isinstance(after, str) and ":" in after):
+        parents = list(after) if isinstance(after, list) else [after]
+    job = Job(job_id, name, runner, local, remote, staged, log_name, relative, parents)
+    for parent in parents:
+        if isinstance(parent, Job):
+            parent.dependents.append(job)
+    return job
 
 
 def submit_command(
@@ -417,6 +620,8 @@ def submit(
         See :func:`prepare_folder`.
     **settings
         Job settings: partition, time, memory_gb, modules, mf6, account, ...
+        ``time="auto"`` estimates the time (:func:`imod_hpc.estimate`), from a
+        finished run of a similar model if ``reference=`` gives its folder.
 
     Returns
     -------
@@ -432,6 +637,10 @@ def submit(
     folder = mf6.directory_of(simulation)
     n = ntasks or mf6.n_processes(folder)
     runner = _cluster(cluster, settings)
+    if runner.config.job["time"] == "auto":
+        found = runtime.estimate(folder, n, runner.config.job.get("reference") or None)
+        print(f"imod-hpc: {found}", flush=True)
+        runner = Cluster(runner.config.updated(time=found.time))
     job = runner.config.job
     name = name or job.get("job_name") or f"imodhpc_{folder.name}"
     placement = _placement(runner, n)

@@ -210,8 +210,14 @@ gets you started; replace it by your own simulation later:
     imod-hpc submit P:\11200000-my-project\my-model --partition test --time 0-00:10:00 --wait
 
 The ``test`` partition is meant for trying out: jobs there start quickly but may run
-at most 30 minutes. For real runs leave ``partition`` out (imod-hpc chooses) and give
-a realistic ``time``.
+at most 30 minutes. For real runs leave ``partition`` out (imod-hpc chooses).
+
+.. important::
+
+   ``time`` is a hard limit: when it runs out, the job is killed, finished or not.
+   Ask for your best conservative estimate, not much more (a longer time can make
+   the job wait longer). ``imod-hpc estimate <folder>`` estimates it for you, and
+   ``time="auto"`` uses that estimate. See :doc:`time`.
 
 Step 9: follow your job
 -----------------------
@@ -232,5 +238,7 @@ What next
 
 * :doc:`user_guide`: many runs at once or one after another, parallel runs, keeping
   ``simulation.run()``, other work on the cluster.
-* :doc:`hal8`: good practice on HAL8: choosing time and cores, fair use.
+* :doc:`time`: how much time and how many cores to ask for; what happens when a
+  job runs out of time.
+* :doc:`hal8`: good practice on HAL8, fair use.
 * :doc:`troubleshooting` when something goes wrong.

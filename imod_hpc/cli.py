@@ -19,7 +19,7 @@ from imod_hpc.jobs import JobFailed, submit, submit_command
 
 
 def _settings(args: argparse.Namespace) -> dict[str, Any]:
-    keys = ("partition", "time", "memory_gb", "account")
+    keys = ("partition", "time", "memory_gb", "account", "reference")
     return {
         key: getattr(args, key) for key in keys if getattr(args, key, None) is not None
     }
@@ -27,7 +27,12 @@ def _settings(args: argparse.Namespace) -> dict[str, Any]:
 
 def _add_job_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--partition", help="Slurm partition, or 'auto'")
-    parser.add_argument("--time", help="time limit, days-hh:mm:ss")
+    parser.add_argument(
+        "--time", help="time limit, days-hh:mm:ss, or 'auto' (estimated)"
+    )
+    parser.add_argument(
+        "--reference", help="with --time auto: folder of a finished similar run"
+    )
     parser.add_argument("--memory-gb", dest="memory_gb", type=float)
     parser.add_argument("--account")
     parser.add_argument("--after", help="start after this job id succeeded")
@@ -68,6 +73,29 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--cpus", type=int, default=1, help="cores")
     p.add_argument("--module", action="append", default=[], help="module to load")
     _add_job_arguments(p)
+    p = sub.add_parser(
+        "estimate",
+        help="estimate the run time and compare numbers of cores",
+    )
+    p.add_argument("folder", nargs="?", default=".")
+    p.add_argument("--reference", help="folder of a finished run of a similar model")
+    p.add_argument(
+        "--target",
+        type=float,
+        default=24.0,
+        help="hours the run may take at most: the fewest cores that fit (default 24)",
+    )
+    p.add_argument(
+        "--max-cores",
+        dest="max_cores",
+        type=int,
+        default=44,
+        help="recommend at most this many cores (default 44: one node)",
+    )
+    p.add_argument(
+        "--no-queue", dest="queue", action="store_false", help="do not read the queue"
+    )
+    p.add_argument("--config")
     p = sub.add_parser("status", help="state of a job, or the queue")
     p.add_argument("job_id", nargs="?")
     p.add_argument("--all", action="store_true", help="all users")
@@ -91,6 +119,20 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     cluster = Cluster(config)
+    if args.command == "estimate":
+        from imod_hpc.runtime import advise
+
+        print(
+            advise(
+                Path(args.folder),
+                args.reference,
+                target_hours=args.target,
+                max_cores=args.max_cores,
+                cluster=cluster,
+                queue=args.queue,
+            )
+        )
+        return 0
     if args.command == "check":
         from imod_hpc.health import FAIL, check
 

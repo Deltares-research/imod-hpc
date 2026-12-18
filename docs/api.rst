@@ -18,6 +18,25 @@ Submitting and following jobs
    Job
    JobFailed
 
+Time and cores
+--------------
+
+.. autosummary::
+   :toctree: generated/
+
+   estimate
+   advise
+   model_size
+   runtime.Estimate
+   runtime.Advice
+   runtime.ModelSize
+   runtime.Option
+   runtime.Run
+   runtime.finished_run
+   runtime.progress
+   runtime.efficiency
+   partitions.format_time
+
 Running ``Modflow6Simulation.run()`` on the cluster
 ---------------------------------------------------
 

@@ -169,3 +169,16 @@ def test_flopy_run_simulation(root, monkeypatch):
     assert success
     head = flopy.utils.HeadFile(str(root / "flopy" / "tiny.hds")).get_data()
     assert head[0, 0, 0] == pytest.approx(1.0)
+
+
+def test_timeout_resubmit(root):
+    # A model of a few minutes with a time limit of one minute: killed, then
+    # resubmitted with a time from its progress, and completed.
+    simulation = make_simulation("slow", nlay=10, nrow=200, ncol=300, nper=10)
+    simulation.write(root / "timeout", binary=True, validate=False)
+    job = imod_hpc.submit(simulation, **{**SETTINGS, "time": "0-00:01:00"})
+    job.wait()
+    assert job.ok
+    assert [state for _, state, _ in job.history] == ["TIMEOUT"]
+    assert job.history[0][2] == "0-00:01:00"
+    assert imod_hpc.partitions.time_in_days(job.time_limit) * 24 * 60 > 1.5

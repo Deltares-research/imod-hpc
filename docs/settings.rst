@@ -55,7 +55,8 @@ setting      default                                        meaning
 setting           default                   meaning
 ================  ========================  ============================================================
 ``partition``     ``auto``                  Slurm partition, or ``auto``
-``time``          ``1-00:00:00``            time limit, ``days-hours:minutes:seconds``
+``time``          ``1-00:00:00``            time limit, ``days-hours:minutes:seconds``, or ``auto`` (see :doc:`time`)
+``reference``     (empty)                   with ``time = "auto"``: folder of a finished run of a similar model
 ``memory_gb``     ``0``                     memory the job needs, for the automatic choice
 ``modules``       ``["modflow/6.*"]``       modules to load; a name with ``*`` loads the newest match
 ``mf6``           ``mf6``                   the MODFLOW 6 executable after loading the modules
@@ -76,6 +77,8 @@ setting                  default   meaning
 =======================  ========  ==============================================
 ``poll_seconds``         ``30``    seconds between status checks while waiting
 ``cancel_on_interrupt``  ``true``  Ctrl-C while waiting cancels the job
+``resubmit``             ``2``     resubmit a job killed at its time limit at most this often (0: never)
+``resubmit_safety``      ``1.25``  longer time = extrapolated run time times this
 =======================  ========  ==============================================
 
 ``[partitions]`` (optional) replaces the partition table, for a cluster whose
