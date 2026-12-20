@@ -70,6 +70,12 @@ def test_submit_python(shared):
     assert text.index('eval "$imodhpc_hook"') < text.index(
         'export PATH="$imodhpc_tools$PATH"'
     )
+    # activation under `set -u` must not fail on unset variables
+    assert (
+        text.index("set +u;;")
+        < text.index('eval "$imodhpc_hook"')
+        < text.index('if [ "$imodhpc_nounset" = 1 ]; then set -u; fi')
+    )
     assert "export DASK_NUM_WORKERS=$IMOD_HPC_CORES" in text
     assert "detached-environments" in text
     assert '"$HOME/.imod-hpc/envs"' in text

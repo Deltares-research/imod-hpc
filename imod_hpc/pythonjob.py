@@ -191,7 +191,11 @@ def python_commands(
         "done",
         f"imodhpc_hook=$({' '.join(shlex.quote(part) for part in hook)}) || {{",
         '  echo "imod-hpc: could not activate the pixi environment"; exit 1; }',
+        # The activation scripts of the environment (e.g. hwloc's bash completion)
+        # may read unset variables: allow that while they run.
+        'case $- in *u*) imodhpc_nounset=1; set +u;; *) imodhpc_nounset=0;; esac',
         'eval "$imodhpc_hook"',
+        'if [ "$imodhpc_nounset" = 1 ]; then set -u; fi',
         'export PATH="$imodhpc_tools$PATH"',
         'command -v mf6 >/dev/null && echo "imod-hpc: mf6 is $(command -v mf6)"',
         " ".join(shlex.quote(part) for part in run),
