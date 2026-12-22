@@ -1,5 +1,6 @@
 """Following jobs: details, status, progress while waiting, the log as it grows."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -248,3 +249,83 @@ def test_watch_shows_the_error_of_a_failed_job(shared):
     job.log_path.write_text("ok\nTraceback\n  boom\nRuntimeError: failed\nexited 1\n")
     text = "\n".join(watch_module.rows(job.id, cluster.details(job.id), job, lines=1))
     assert "RuntimeError: failed" in text and "| exited 1" in text
+
+
+class SlowCluster(FakeCluster):
+    """
+    A FakeCluster whose ssh times out on the calls numbered in ``slow`` of the
+    commands that contain ``match``.
+    """
+
+    def __init__(self, slow: set[int], match: str) -> None:
+        super().__init__()
+        self.slow = slow
+        self.match = match
+        self.calls = 0
+
+    def run(self, command, check=True, timeout=120):
+        if self.match in command:
+            self.calls += 1
+            if self.calls in self.slow:
+                raise subprocess.TimeoutExpired(["ssh"], timeout)
+        return super().run(command, check, timeout)
+
+
+def test_watch_rides_out_a_slow_connection(shared, capsys, monkeypatch):
+    cluster = SlowCluster(slow={2}, match="%i|")  # the queue, second refresh
+    job = imod_hpc.submit(write_simulation(shared / "a"), cluster=cluster)
+    cluster.states[job.id] = "RUNNING"
+    steps = iter([{}, {job.id: "COMPLETED"}])
+    monkeypatch.setattr(
+        watch_module.time, "sleep", lambda s: cluster.states.update(next(steps))
+    )
+    watch_module.watch(cluster=cluster, until_done=True, clear=False, interval=1)
+    screens = capsys.readouterr().out.split("imod-hpc watch  ")[1:]
+    assert len(screens) == 3
+    assert "could not reach the cluster (no answer in 120 s)" in screens[1]
+    assert f"{job.id}  imodhpc_a" in screens[1]  # the jobs of the last screen
+    assert "could not reach" not in screens[2]
+    assert f"{job.id} RUNNING -> COMPLETED" in screens[2]
+
+
+def test_watch_fails_if_the_cluster_never_answers(shared):
+    cluster = SlowCluster(slow={1}, match="%i|")
+    with pytest.raises(subprocess.TimeoutExpired):
+        watch_module.watch(cluster=cluster, clear=False)
+
+
+def test_wait_rides_out_a_slow_connection(shared, capsys, monkeypatch):
+    cluster = SlowCluster(slow={1}, match="-o State")
+    job = imod_hpc.submit(write_simulation(shared / "a"), cluster=cluster)
+    monkeypatch.setattr(jobs.time, "sleep", lambda s: None)
+    job.wait()
+    assert job.ok
+    assert "could not reach the cluster (no answer in 120 s)" in capsys.readouterr().out
+
+
+def test_watch_clears_the_jobs_that_are_over(shared, capsys, monkeypatch):
+    cluster = FakeCluster()
+    a = imod_hpc.submit(write_simulation(shared / "a"), cluster=cluster)
+    b = imod_hpc.submit(write_simulation(shared / "b"), cluster=cluster)
+    cluster.states.update({a.id: "RUNNING", b.id: "PENDING"})
+    steps = iter(
+        [
+            ({a.id: "FAILED", b.id: "RUNNING"}, ""),
+            ({}, "c"),  # clear: a and the changes go
+            ({b.id: "COMPLETED"}, ""),
+        ]
+    )
+
+    def pause(seconds):
+        states, key = next(steps)
+        cluster.states.update(states)
+        return key
+
+    monkeypatch.setattr(watch_module, "_pause", pause)
+    watch_module.watch(cluster=cluster, until_done=True, clear=False, interval=1)
+    screens = capsys.readouterr().out.split("imod-hpc watch  ")[1:]
+    assert len(screens) == 4
+    assert f"{a.id}  imodhpc_a" in screens[1] and "Changes:" in screens[1]
+    assert "imodhpc_a" not in screens[2] and "Changes:" not in screens[2]
+    assert f"{b.id}  imodhpc_b" in screens[2]
+    assert f"{b.id} RUNNING -> COMPLETED" in screens[3]

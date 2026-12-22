@@ -1,4 +1,4 @@
-Changelog
+﻿Changelog
 =========
 
 0.1.0 (unreleased)
@@ -42,6 +42,9 @@ First version, tested on the Deltares compute facility (HAL8) on 2026-12-18.
 * Watch your jobs on a screen that refreshes: ``imod-hpc watch``, in a window of
   its own with ``--window`` or ``scripts\imod-hpc-watch.bat``
   (:func:`imod_hpc.watch.watch`). A job that failed shows the end of its log.
+  Press C to clear the jobs that are over and the changes. A cluster that does not
+  answer for a while no longer stops ``watch``, nor ``wait()``: they try again at
+  the next refresh.
 * Progress: the time used is also given as a share of the time limit (the progress
   of jobs that are no MODFLOW 6 run); a MODFLOW 6 run that will not finish within
   its time limit at its pace so far says so.

@@ -52,6 +52,21 @@ class SlurmError(RuntimeError):
     pass
 
 
+# What a command on the cluster raises when the cluster cannot be reached.
+UNREACHABLE = (SlurmError, OSError, subprocess.TimeoutExpired)
+
+
+def unreachable(error: BaseException) -> str:
+    """
+    Return why the cluster could not be reached, in a few words, from one of the
+    :data:`UNREACHABLE` errors.
+    """
+    if isinstance(error, subprocess.TimeoutExpired):
+        return f"no answer in {error.timeout:g} s"
+    lines = str(error).strip().splitlines()
+    return lines[-1].strip() if lines else type(error).__name__
+
+
 class Cluster:
     """
     Runs Slurm commands on a cluster.
@@ -187,9 +202,8 @@ class Cluster:
         Return the details of this user's jobs in the queue, by job id, as
         :meth:`details`, in one call.
         """
-        out = self.run(
-            f"squeue -h -u {self.config.user} -o '%i|{_SQUEUE}'", check=False
-        )
+        # Checked: a failed ssh connection must not look like an empty queue.
+        out = self.run(f"squeue -h -u {self.config.user} -o '%i|{_SQUEUE}'")
         found = {}
         for line in out.strip().splitlines():
             job_id, _, rest = line.partition("|")
@@ -218,7 +232,7 @@ class Cluster:
         ):
             try:
                 found = parse_sinfo(self.run('sinfo -h -o "%P|%c|%m|%l"'), fallback)
-            except (SlurmError, OSError, subprocess.TimeoutExpired) as error:
+            except UNREACHABLE as error:
                 warnings.warn(
                     f"Could not read the partitions with sinfo, using the built-in table: {error}",
                     stacklevel=2,

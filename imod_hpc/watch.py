@@ -13,7 +13,7 @@ import sys
 import time
 from datetime import datetime
 
-from imod_hpc.cluster import FINAL_STATES, Cluster
+from imod_hpc.cluster import FINAL_STATES, UNREACHABLE, Cluster, unreachable
 from imod_hpc.config import Config
 from imod_hpc.jobs import Job, _cluster, _describe_progress, _time_used
 
@@ -114,33 +114,53 @@ def watch(
     jobs: dict[str, Job | None] = {}
     final: dict[str, list[str]] = {}  # rows of jobs that are over, shown as they were
     events: list[str] = []
+    ids: list[str] | None = None  # the jobs on the screen, after a first refresh
+    cleared: set[str] = set()  # jobs that were over, taken off the screen
+    trouble = ""
     if clear and os.name == "nt":
         os.system("title imod-hpc watch")
     while True:
-        queued = runner.queued()
-        ids = wanted if wanted is not None else list(dict.fromkeys([*seen, *queued]))
         now = datetime.now()
-        for job_id in ids:
-            if job_id in final:
-                continue
-            details = queued.get(job_id) or runner.details(job_id)
-            before = seen.get(job_id, {}).get("state")
-            state = details.get("state")
-            if before and state != before:
-                events.append(f"{now:%H:%M} {job_id} {before} -> {state}")
-            if job_id not in jobs or (state != before and details):
-                # Again when the state changes: a log appears when a job starts.
-                try:
-                    jobs[job_id] = Job.from_details(job_id, details, runner)
-                except ValueError:
-                    jobs[job_id] = None
-            seen[job_id] = details
-            if not details or state in FINAL_STATES:
-                final[job_id] = rows(job_id, details, jobs[job_id], lines)
+        try:
+            queued = runner.queued()
+            found = [
+                job_id
+                for job_id in (
+                    wanted if wanted is not None else dict.fromkeys([*seen, *queued])
+                )
+                if job_id not in cleared
+            ]
+            for job_id in found:
+                if job_id in final:
+                    continue
+                details = queued.get(job_id) or runner.details(job_id)
+                before = seen.get(job_id, {}).get("state")
+                state = details.get("state")
+                if before and state != before:
+                    events.append(f"{now:%H:%M} {job_id} {before} -> {state}")
+                if job_id not in jobs or (state != before and details):
+                    # Again when the state changes: a log appears when a job starts.
+                    try:
+                        jobs[job_id] = Job.from_details(job_id, details, runner)
+                    except ValueError:
+                        jobs[job_id] = None
+                seen[job_id] = details
+                if not details or state in FINAL_STATES:
+                    final[job_id] = rows(job_id, details, jobs[job_id], lines)
+            ids, trouble = found, ""
+        except UNREACHABLE as error:
+            if ids is None:  # never reached: a setting is wrong, not the network
+                raise
+            # A slow or lost connection: keep the last screen and try again.
+            trouble = (
+                f"{now:%H:%M:%S} could not reach the cluster "
+                f"({unreachable(error)}), trying again"
+            )
         width = shutil.get_terminal_size().columns - 1
         screen = [
             f"imod-hpc watch  {now:%Y-%m-%d %H:%M:%S}, every {poll:g} s",
-            "Ctrl-C stops watching; the jobs go on.",
+            "Ctrl-C stops watching; the jobs go on. C clears the jobs that are over.",
+            *([trouble] if trouble else []),
             "",
         ]
         if not ids:
@@ -156,9 +176,49 @@ def watch(
         if clear:
             _clear()
         print("\n".join(_fit(line, width) for line in screen), flush=True)
-        if until_done and ids and all(job_id in final for job_id in ids):
+        over = all(job_id in final for job_id in ids)
+        if until_done and over and (ids or cleared):
             return
-        time.sleep(poll)
+        if _pause(poll) == "c":
+            # Off the screen: the changes, and the jobs that are over.
+            events.clear()
+            cleared.update(final)
+            for job_id in final:
+                seen.pop(job_id, None)
+                jobs.pop(job_id, None)
+            final.clear()
+            ids = [job_id for job_id in ids if job_id not in cleared]
+
+
+def _pause(seconds: float) -> str:
+    """
+    Sleep, and return the key pressed meanwhile, in lower case: "" if none, or if
+    there is no keyboard (input from a file or a pipe).
+    """
+    if not sys.stdin.isatty():
+        time.sleep(seconds)
+        return ""
+    if sys.platform == "win32":
+        import msvcrt
+
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if msvcrt.kbhit():
+                return msvcrt.getwch().lower()
+            time.sleep(0.1)
+        return ""
+    else:
+        import select
+        import termios
+        import tty
+
+        old = termios.tcgetattr(sys.stdin)
+        try:
+            tty.setcbreak(sys.stdin)  # a key counts without Enter
+            ready, _, _ = select.select([sys.stdin], [], [], seconds)
+            return sys.stdin.read(1).lower() if ready else ""
+        finally:
+            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old)
 
 
 def open_window(argv: list[str]) -> None:

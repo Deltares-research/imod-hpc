@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from imod_hpc import jobscript, mf6, runtime
-from imod_hpc.cluster import FINAL_STATES, Cluster
+from imod_hpc.cluster import FINAL_STATES, UNREACHABLE, Cluster, unreachable
 from imod_hpc.config import Config, load_config
 from imod_hpc.partitions import (
     Placement,
@@ -575,7 +575,17 @@ class Job:
         tail = _LogTail(self) if follow else None
         try:
             while True:
-                state = self.state()
+                try:
+                    state = self.state()
+                except UNREACHABLE as error:  # a slow or lost connection: wait on
+                    if verbose:
+                        print(
+                            f"imod-hpc: could not reach the cluster "
+                            f"({unreachable(error)}), trying again",
+                            flush=True,
+                        )
+                    _pause(poll, tail)
+                    continue
                 if verbose and state != last:
                     print(f"imod-hpc: job {self.id} ({self.name}) {state}", flush=True)
                     last = state

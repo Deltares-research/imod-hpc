@@ -1,4 +1,4 @@
-How-tos
+﻿How-tos
 =======
 
 Two complete examples, with the scripts in the ``examples`` folder of the
@@ -143,7 +143,13 @@ Start it
 
 * **From Python:** ``imod_hpc.watch.watch()``.
 
-Stop it with Ctrl-C, or by closing the window. The jobs go on.
+Stop it with Ctrl-C, or by closing the window. The jobs go on. Press C to take
+the jobs that are over, and the list of changes, off the screen.
+
+If the cluster does not answer for a while (a slow login node, a lost VPN
+connection), the screen keeps the jobs as they were, says so in a line under the
+header, and tries again at the next refresh. Only if the very first refresh fails
+does ``watch`` stop, as that is more likely a setting than the network.
 
 What you see
 ~~~~~~~~~~~~
@@ -151,7 +157,7 @@ What you see
 .. code-block:: text
 
     imod-hpc watch  2026-12-19 08:12:30, every 30 s
-    Ctrl-C stops watching; the jobs go on.
+    Ctrl-C stops watching; the jobs go on. C clears the jobs that are over.
 
       316572  imodhpc_build                 PENDING     16vcpu, 16 cores
               waiting  Priority, expected start 2026-12-19 09:40
