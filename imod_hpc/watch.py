@@ -18,7 +18,7 @@ from imod_hpc.cluster import FINAL_STATES, UNREACHABLE, Cluster, unreachable
 from imod_hpc.config import Config
 from imod_hpc.jobs import Job, _cluster, _describe_progress, _time_used
 
-ICON = Path(__file__).parent / "icons" / "watch.ico"
+ICON = Path(__file__).parent / "icons" / "imod-hpc.ico"
 _INDENT = " " * 10
 _FAILED_LINES = 6  # log lines of a job that failed
 
@@ -121,6 +121,7 @@ def watch(
     trouble = ""
     if clear and os.name == "nt":
         os.system("title imod-hpc watch")
+        _set_window_icon()
     while True:
         now = datetime.now()
         try:
@@ -236,13 +237,13 @@ def make_shortcut(argv: list[str], folder: Path | None = None) -> Path:
     """
     if os.name != "nt":
         raise RuntimeError("A desktop shortcut works on Windows only")
-    arguments = ["-m", "imod_hpc.cli", *argv, "--keep-open"]
+    command = _window_command(argv)
     # Values through the environment: no quoting of paths in PowerShell code.
     env = {
         **os.environ,
         "IMODHPC_FOLDER": str(folder or ""),
-        "IMODHPC_TARGET": sys.executable,
-        "IMODHPC_ARGUMENTS": subprocess.list2cmdline(arguments),
+        "IMODHPC_TARGET": command[0],
+        "IMODHPC_ARGUMENTS": subprocess.list2cmdline(command[1:]),
         "IMODHPC_WORKDIR": os.getcwd(),
         "IMODHPC_ICON": str(ICON),
     }
@@ -282,7 +283,56 @@ def open_window(argv: list[str]) -> None:
             "A new window works on Windows only: run imod-hpc watch in a terminal "
             "(in tmux or screen to keep it running)"
         )
-    subprocess.Popen(
-        [sys.executable, "-m", "imod_hpc.cli", *argv, "--keep-open"],
-        creationflags=subprocess.CREATE_NEW_CONSOLE,
-    )
+    subprocess.Popen(_window_command(argv), creationflags=subprocess.CREATE_NEW_CONSOLE)
+
+
+def _window_command(argv: list[str]) -> list[str]:
+    """
+    Return the command that runs the ``imod-hpc`` command line with ``argv`` in a
+    window of its own.
+
+    In the classic console (conhost), not in Windows Terminal: only there does the
+    window show the imod-hpc icon in the taskbar.
+    """
+    command = [sys.executable, "-m", "imod_hpc.cli", *argv, "--keep-open"]
+    root = os.environ.get("SystemRoot", r"C:\Windows")
+    conhost = Path(root) / "System32" / "conhost.exe"
+    return [str(conhost), *command] if conhost.exists() else command
+
+
+def _set_window_icon() -> None:
+    """Give the console window the imod-hpc icon, if it has a window of its own."""
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        user32 = ctypes.WinDLL("user32")
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.GetConsoleWindow.restype = wintypes.HWND
+        user32.LoadImageW.restype = wintypes.HANDLE
+        user32.LoadImageW.argtypes = [
+            wintypes.HINSTANCE,
+            wintypes.LPCWSTR,
+            wintypes.UINT,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        user32.SendMessageW.argtypes = [
+            wintypes.HWND,
+            wintypes.UINT,
+            wintypes.WPARAM,
+            wintypes.LPARAM,
+        ]
+        window = kernel32.GetConsoleWindow()
+        if not window:
+            return
+        # ICON_SMALL (title bar) and ICON_BIG (taskbar, Alt-Tab), each in its size.
+        for which, metric in ((0, 49), (1, 11)):  # SM_CXSMICON, SM_CXICON
+            size = user32.GetSystemMetrics(metric)
+            # IMAGE_ICON, LR_LOADFROMFILE
+            icon = user32.LoadImageW(None, str(ICON), 1, size, size, 0x10)
+            if icon:
+                user32.SendMessageW(window, 0x80, which, icon)  # WM_SETICON
+    except (OSError, AttributeError):
+        pass  # no icon: the watch works as well

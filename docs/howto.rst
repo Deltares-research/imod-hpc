@@ -1,4 +1,4 @@
-﻿How-tos
+How-tos
 =======
 
 Two complete examples, with the scripts in the ``examples`` folder of the

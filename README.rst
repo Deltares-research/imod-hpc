@@ -1,3 +1,7 @@
+.. image:: imod_hpc/icons/imod-hpc.svg
+   :width: 96
+   :alt: imod-hpc
+
 imod-hpc
 ========
 

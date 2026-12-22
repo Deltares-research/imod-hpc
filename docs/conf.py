@@ -28,8 +28,11 @@ exclude_patterns = ["_build"]
 
 html_theme = "pydata_sphinx_theme"
 html_title = f"imod-hpc {version}"
+html_logo = "../imod_hpc/icons/imod-hpc.svg"
+html_favicon = "../imod_hpc/icons/imod-hpc.ico"
 html_theme_options = {
     "github_url": "https://github.com/Deltares-research/imod-hpc",
     "navigation_depth": 2,
     "show_toc_level": 2,
+    "logo": {"text": "imod-hpc"},
 }

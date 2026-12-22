@@ -211,7 +211,7 @@ def test_watch_window(shared, monkeypatch):
         watch_module.subprocess, "CREATE_NEW_CONSOLE", 16, raising=False
     )
     assert cli.main(["--profile", "hal8", "watch", "--window", "--interval", "5"]) == 0
-    assert started[0][1:] == [
+    assert started[0][-8:] == [  # after conhost and python
         "-m",
         "imod_hpc.cli",
         "--profile",
@@ -336,4 +336,5 @@ def test_watch_clears_the_jobs_that_are_over(shared, capsys, monkeypatch):
 def test_watch_shortcut(tmp_path):
     path = watch_module.make_shortcut(["--profile", "hal8", "watch"], tmp_path)
     assert path == tmp_path / "imod-hpc watch.lnk" and path.exists()
+    assert watch_module._window_command([])[0].lower().endswith("conhost.exe")
     assert watch_module.ICON.exists()
