@@ -12,11 +12,13 @@ import subprocess
 import sys
 import time
 from datetime import datetime
+from pathlib import Path
 
 from imod_hpc.cluster import FINAL_STATES, UNREACHABLE, Cluster, unreachable
 from imod_hpc.config import Config
 from imod_hpc.jobs import Job, _cluster, _describe_progress, _time_used
 
+ICON = Path(__file__).parent / "icons" / "watch.ico"
 _INDENT = " " * 10
 _FAILED_LINES = 6  # log lines of a job that failed
 
@@ -219,6 +221,54 @@ def _pause(seconds: float) -> str:
             return sys.stdin.read(1).lower() if ready else ""
         finally:
             termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old)
+
+
+def make_shortcut(argv: list[str], folder: Path | None = None) -> Path:
+    """
+    Put a shortcut "imod-hpc watch" with the watch icon on the desktop, or in
+    ``folder``, that runs the ``imod-hpc`` command line with ``argv`` in a window of
+    its own. Windows only.
+
+    Returns
+    -------
+    Path
+        The shortcut.
+    """
+    if os.name != "nt":
+        raise RuntimeError("A desktop shortcut works on Windows only")
+    arguments = ["-m", "imod_hpc.cli", *argv, "--keep-open"]
+    # Values through the environment: no quoting of paths in PowerShell code.
+    env = {
+        **os.environ,
+        "IMODHPC_FOLDER": str(folder or ""),
+        "IMODHPC_TARGET": sys.executable,
+        "IMODHPC_ARGUMENTS": subprocess.list2cmdline(arguments),
+        "IMODHPC_WORKDIR": os.getcwd(),
+        "IMODHPC_ICON": str(ICON),
+    }
+    script = (
+        "$folder = $env:IMODHPC_FOLDER;"
+        "if (-not $folder) { $folder = [Environment]::GetFolderPath('Desktop') };"
+        "$path = Join-Path $folder 'imod-hpc watch.lnk';"
+        "$link = (New-Object -ComObject WScript.Shell).CreateShortcut($path);"
+        "$link.TargetPath = $env:IMODHPC_TARGET;"
+        "$link.Arguments = $env:IMODHPC_ARGUMENTS;"
+        "$link.WorkingDirectory = $env:IMODHPC_WORKDIR;"
+        "$link.IconLocation = $env:IMODHPC_ICON;"
+        "$link.Description = 'Watch your jobs on the cluster';"
+        "$link.Save();"
+        "$path"
+    )
+    result = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"Could not make the shortcut:\n{result.stderr.strip()}")
+    return Path(result.stdout.strip())
 
 
 def open_window(argv: list[str]) -> None:

@@ -132,8 +132,17 @@ queue; it does not change anything, and stopping it leaves the jobs alone.
 Start it
 ~~~~~~~~
 
+* **A desktop shortcut,** with the imod-hpc watch icon: run once
+
+  .. code-block:: console
+
+      imod-hpc watch --shortcut
+
+  in the environment with imod-hpc (other options, such as job ids or
+  ``--interval``, go into the shortcut). Double-click it to open the watch in a
+  window of its own.
 * **Double-click** ``scripts\imod-hpc-watch.bat`` in the imod-hpc repository. It
-  opens a window of its own; put a shortcut to it on the desktop.
+  opens a window of its own.
 * **From a terminal** in an environment with imod-hpc:
 
   .. code-block:: console

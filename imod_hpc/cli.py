@@ -154,6 +154,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--window", action="store_true", help="in a new window (Windows)")
     p.add_argument(
+        "--shortcut",
+        action="store_true",
+        help="put a shortcut on the desktop that opens this watch (Windows)",
+    )
+    p.add_argument(
         "--keep-open", dest="keep_open", action="store_true", help=argparse.SUPPRESS
     )
     p.add_argument("--config")
@@ -290,10 +295,16 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _watch(args: argparse.Namespace, argv: list[str] | None, cluster: Cluster) -> int:
-    from imod_hpc.watch import open_window, watch
+    from imod_hpc.watch import make_shortcut, open_window, watch
 
+    arguments = sys.argv[1:] if argv is None else argv
+    if args.shortcut:
+        path = make_shortcut(
+            [arg for arg in arguments if arg not in ("--shortcut", "--window")]
+        )
+        print(f"Made {path}")
+        return 0
     if args.window:
-        arguments = sys.argv[1:] if argv is None else argv
         open_window([arg for arg in arguments if arg != "--window"])
         return 0
     try:

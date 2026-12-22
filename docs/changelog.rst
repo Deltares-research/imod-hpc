@@ -44,7 +44,8 @@ First version, tested on the Deltares compute facility (HAL8) on 2026-12-18.
   (:func:`imod_hpc.watch.watch`). A job that failed shows the end of its log.
   Press C to clear the jobs that are over and the changes. A cluster that does not
   answer for a while no longer stops ``watch``, nor ``wait()``: they try again at
-  the next refresh.
+  the next refresh. ``imod-hpc watch --shortcut`` puts a shortcut with its own
+  icon on the desktop.
 * Progress: the time used is also given as a share of the time limit (the progress
   of jobs that are no MODFLOW 6 run); a MODFLOW 6 run that will not finish within
   its time limit at its pace so far says so.

@@ -1,6 +1,7 @@
 """Following jobs: details, status, progress while waiting, the log as it grows."""
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -329,3 +330,10 @@ def test_watch_clears_the_jobs_that_are_over(shared, capsys, monkeypatch):
     assert "imodhpc_a" not in screens[2] and "Changes:" not in screens[2]
     assert f"{b.id}  imodhpc_b" in screens[2]
     assert f"{b.id} RUNNING -> COMPLETED" in screens[3]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows shortcuts")
+def test_watch_shortcut(tmp_path):
+    path = watch_module.make_shortcut(["--profile", "hal8", "watch"], tmp_path)
+    assert path == tmp_path / "imod-hpc watch.lnk" and path.exists()
+    assert watch_module.ICON.exists()
