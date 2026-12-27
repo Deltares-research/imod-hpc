@@ -115,6 +115,25 @@ def test_unc_path_of_p_drive():
     mounts = load_config().paths["mounts"]
     unc = "\\\\storage005.directory.intra\\11200000-x\\run"
     assert to_remote(unc, mounts) == PurePosixPath("/p/11200000-x/run")
+    # other projects are on other file servers, all /p on the cluster
+    unc = "\\\\Storage012.directory.intra\\11200001-y\\run"
+    assert to_remote(unc, mounts) == PurePosixPath("/p/11200001-y/run")
+    assert to_remote("//storage012.other.intra/x", mounts) is None
+
+
+def test_wildcard_mount():
+    from imod_hpc.paths import mount_prefix
+    from imod_hpc.pythonjob import _mount_root
+
+    mounts = {"P:/": "/p/", "//storage*.directory.intra/": "/p/"}
+    unc = "//storage012.directory.intra/11200001-y/run"
+    assert mount_prefix(unc, mounts) == "//storage012.directory.intra/"
+    assert _mount_root(Path(unc), mounts) == Path("//storage012.directory.intra/")
+    assert mount_prefix("C:/data", mounts) is None
+    # a star is one part of a path, not more
+    assert to_remote("//storage1/x.directory.intra/y", mounts) is None
+    # back to the drive letter, never to a pattern
+    assert to_local("/p/11200001-y/run", mounts) == Path("P:/11200001-y/run")
 
 
 def test_parse_sinfo():

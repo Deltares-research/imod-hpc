@@ -43,11 +43,15 @@ setting                  default                         meaning
 ===========  =============================================  ==================================================
 setting      default                                        meaning
 ===========  =============================================  ==================================================
-``mounts``   ``P:/`` and ``//storage005.directory.intra/``  local prefix = the same folder on the cluster
+``mounts``   ``P:/`` and ``//storage*.directory.intra/``    local prefix = the same folder on the cluster
              = ``/p/``
 ``staging``  (empty)                                        folder on the shared drive for models written
                                                             elsewhere; empty: such models are refused
 ===========  =============================================  ==================================================
+
+A ``*`` in a local prefix of ``mounts`` stands for one part of a path: ``P:`` paths
+resolve to the file server that holds the project (``\\storage005.directory.intra``,
+``\\storage012.directory.intra``, ...), and all of them are ``/p`` on HAL8.
 
 For a cluster without the shared drive (see "Clusters without the shared drive" in
 :doc:`user_guide`):

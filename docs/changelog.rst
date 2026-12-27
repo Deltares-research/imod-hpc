@@ -57,6 +57,9 @@ First version, tested on the Deltares compute facility (HAL8) on 2026-12-18.
   by those of the pixi environment (a ``modflow6`` package without MPI made parallel
   runs fail).
 * Roadmap: SURF Snellius, Azure and other clusters (:doc:`roadmap`).
+* ``[paths] mounts``: ``*`` in a local prefix stands for one part of a path. The default
+  ``//storage*.directory.intra/`` = ``/p/`` covers every file server of the P: drive
+  (projects resolve to storage005, storage012, ...), not only storage005.
 * Clusters without the shared drive: ``[paths] exchange = "ssh"`` sends the folder
   over ssh to ``[paths] remote_work`` / project / folder, reads log and progress
   over ssh while the job runs, and fetches the files the job wrote when it is over

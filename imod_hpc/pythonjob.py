@@ -31,7 +31,7 @@ from imod_hpc.jobs import (
     _remote,
     submit_script,
 )
-from imod_hpc.paths import _mounted
+from imod_hpc.paths import _mounted, mount_prefix
 
 PLATFORM = "linux-64"  # the platform of the cluster
 
@@ -120,12 +120,8 @@ def check_project(manifest: str | Path) -> None:
 
 def _mount_root(path: Path, mounts: dict[str, str]) -> Path | None:
     """The top folder of the mount a path is in."""
-    text = path.as_posix().lower() + "/"
-    for local in sorted(mounts, key=len, reverse=True):
-        prefix = local.replace("\\", "/").rstrip("/") + "/"
-        if text.startswith(prefix.lower()):
-            return Path(prefix)
-    return None
+    prefix = mount_prefix(path.as_posix(), mounts)
+    return Path(prefix) if prefix is not None else None
 
 
 def _argument(value: Any, mounts: dict[str, str]) -> str:

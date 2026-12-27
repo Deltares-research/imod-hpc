@@ -2,9 +2,15 @@
 Translate between local paths and cluster paths of a shared drive.
 
 On Deltares workstations ``P:\\project\\run`` is ``/p/project/run`` on the cluster.
+
+A ``*`` in a local prefix stands for one part of a path (no ``/``): Windows resolves
+``P:`` paths to the file server that holds the project, for example
+``\\\\storage012.directory.intra\\project``, and all of them are ``/p`` on the
+cluster, so ``//storage*.directory.intra/`` covers every server.
 """
 
 import os
+import re
 from pathlib import Path, PurePosixPath
 
 
@@ -21,12 +27,35 @@ def _mount_pairs(mounts: dict[str, str]) -> list[tuple[str, str]]:
     return sorted(pairs, key=lambda pair: -len(pair[0]))
 
 
+def _match(text: str, local: str) -> int | None:
+    """
+    Length of the local prefix ``local`` (ending in ``/``; ``*`` = one path part) at
+    the start of ``text`` + "/", case-insensitive; None if it does not match.
+    """
+    pattern = "".join(
+        "[^/]*" if part == "*" else re.escape(part) for part in re.split(r"(\*)", local)
+    )
+    found = re.match(pattern, text + "/", flags=re.IGNORECASE)
+    return found.end() if found is not None else None
+
+
+def mount_prefix(text: str | Path, mounts: dict[str, str]) -> str | None:
+    """Return the local prefix of the mount a local path is in (its ``*`` filled in), None if none."""
+    text = _normalize(text)
+    for local, _ in _mount_pairs(mounts):
+        n = _match(text, local)
+        if n is not None:
+            return (text + "/")[:n]
+    return None
+
+
 def _mounted(text: str, mounts: dict[str, str]) -> str | None:
     """Return the cluster path of an absolute local path, None if not in a mount."""
     text = _normalize(text)
     for local, remote in _mount_pairs(mounts):
-        if (text + "/").lower().startswith(local.lower()):
-            rest = text[len(local) :] if len(text) >= len(local) else ""
+        n = _match(text, local)
+        if n is not None:
+            rest = text[n:] if len(text) >= n else ""
             return remote + rest
     return None
 
@@ -41,7 +70,7 @@ def to_remote(path: str | Path, mounts: dict[str, str]) -> PurePosixPath | None:
         Local path. Relative paths are taken from the current directory.
     mounts : dict of str to str
         Local prefix to cluster prefix, for example ``{"P:/": "/p/"}``. Prefixes
-        are compared case-insensitively.
+        are compared case-insensitively; ``*`` in a local prefix is one path part.
 
     Returns
     -------
@@ -76,6 +105,8 @@ def to_local(path: str | PurePosixPath, mounts: dict[str, str]) -> Path | None:
     # that a drive letter (P:/) wins over its UNC path.
     pairs = sorted(_mount_pairs(mounts), key=lambda pair: (-len(pair[1]), len(pair[0])))
     for local, remote in pairs:
+        if "*" in local:  # a pattern names no single local folder
+            continue
         if (text + "/").startswith(remote):
             rest = text[len(remote) :] if len(text) >= len(remote) else ""
             return Path(local + rest)

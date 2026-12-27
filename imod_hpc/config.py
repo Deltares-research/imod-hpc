@@ -46,9 +46,10 @@ DEFAULTS: dict[str, Any] = {
         "auto_partitions": "^\\d+vcpu$",
     },
     "paths": {
-        # local prefix -> the same folder on the cluster; P: is /p on HAL8. P: is the
-        # share \\storage005.directory.intra, which some paths resolve to.
-        "mounts": {"P:/": "/p/", "//storage005.directory.intra/": "/p/"},
+        # local prefix -> the same folder on the cluster; P: is /p on HAL8. Windows
+        # resolves P: paths to the file server of the project (storage005, storage012,
+        # ...), all /p on HAL8; "*" in a local prefix is one part of a path.
+        "mounts": {"P:/": "/p/", "//storage*.directory.intra/": "/p/"},
         # Folder inside a mount that simulations outside a mount are copied to
         # before a run. Empty: such simulations are refused.
         "staging": "",
