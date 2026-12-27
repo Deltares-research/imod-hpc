@@ -57,3 +57,11 @@ First version, tested on the Deltares compute facility (HAL8) on 2026-12-18.
   by those of the pixi environment (a ``modflow6`` package without MPI made parallel
   runs fail).
 * Roadmap: SURF Snellius, Azure and other clusters (:doc:`roadmap`).
+* Clusters without the shared drive: ``[paths] exchange = "ssh"`` sends the folder
+  over ssh to ``[paths] remote_work`` / project / folder, reads log and progress
+  over ssh while the job runs, and fetches the files the job wrote when it is over
+  (:mod:`imod_hpc.exchange`, ``imod-hpc fetch``). Several clusters in one project,
+  one profile each. Records of submitted jobs, by cluster and job id
+  (:mod:`imod_hpc.records`), let ``from_id``, ``status``, ``log``, ``watch`` and
+  ``fetch`` find a job of an earlier session. Roadmap: design for several clusters
+  and Snakemake workflows.

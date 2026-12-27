@@ -52,6 +52,17 @@ DEFAULTS: dict[str, Any] = {
         # Folder inside a mount that simulations outside a mount are copied to
         # before a run. Empty: such simulations are refused.
         "staging": "",
+        # How files reach the cluster: "shared" (through the mounts and the
+        # staging folder) or "ssh" (sent over the ssh connection, the results
+        # fetched when the job is over), for a cluster without the shared drive.
+        "exchange": "shared",
+        # With exchange "ssh": the folder on the cluster that runs are sent to,
+        # as <remote_work>/<project>/<folder in the project>. $HOME and $USER
+        # are those on the cluster.
+        "remote_work": "$HOME/imod-hpc",
+        # With exchange "ssh": keep the folder on the cluster after the results
+        # are fetched.
+        "keep_remote": False,
     },
     "job": {
         "partition": "auto",  # or the name of a partition

@@ -20,7 +20,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from imod_hpc import jobscript
+from imod_hpc import exchange, jobscript
 from imod_hpc.cluster import Cluster
 from imod_hpc.config import Config
 from imod_hpc.jobs import (
@@ -193,7 +193,7 @@ def python_commands(
         '  echo "imod-hpc: could not activate the pixi environment"; exit 1; }',
         # The activation scripts of the environment (e.g. hwloc's bash completion)
         # may read unset variables: allow that while they run.
-        'case $- in *u*) imodhpc_nounset=1; set +u;; *) imodhpc_nounset=0;; esac',
+        "case $- in *u*) imodhpc_nounset=1; set +u;; *) imodhpc_nounset=0;; esac",
         'eval "$imodhpc_hook"',
         'if [ "$imodhpc_nounset" = 1 ]; then set -u; fi',
         'export PATH="$imodhpc_tools$PATH"',
@@ -278,6 +278,12 @@ def submit_python(
         run.wait()
     """
     runner = _cluster(cluster, settings)
+    if exchange.kind(runner) == "ssh":
+        raise NotImplementedError(
+            f"Python jobs need the shared drive: profile {runner.config.profile} has "
+            '[paths] exchange = "ssh". Build on this machine and submit the '
+            "simulation, or use a profile with the shared drive."
+        )
     mounts = runner.config.paths["mounts"]
     script = Path(script).absolute()
     if not script.is_file():

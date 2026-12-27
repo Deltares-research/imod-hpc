@@ -44,6 +44,9 @@ resubmit_safety = 1.25          # longer time = extrapolated run time x this
 # [profiles.azure-vm.cluster]
 # host = "10.1.2.3"
 # user = "azureuser"
+# [profiles.azure-vm.paths]
+# exchange = "ssh"              # no shared drive: send the folder, fetch the results
+# remote_work = "$HOME/imod-hpc"
 # [profiles.azure-vm.job]
 # modules = []
 # mf6 = "/opt/modflow/bin/mf6"

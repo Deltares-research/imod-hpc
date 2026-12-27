@@ -4,23 +4,92 @@ Roadmap
 Plans for imod-hpc beyond the Deltares compute facility (HAL8). Nothing here is
 scheduled; it records what is known and what each step would take.
 
-The common step: file exchange over SSH
----------------------------------------
+Design
+------
 
-Every cluster below lacks the shared drive (P:) that HAL8 has. imod-hpc now hands
-files over through that drive, or copies them to a staging folder on it. A second
-way of exchanging files is needed first:
+Two requirements shape what comes next:
 
-* ``[paths] exchange = "shared"`` (now) or ``"ssh"``: pack the simulation (or
-  Python project) folder, send it over the SSH connection to a working folder on the
-  cluster (``tar`` piped through ``ssh``, one compressed stream; Windows has ``tar``
-  and ``ssh``), run there, and fetch the results back when the job is over.
-* Python jobs (:func:`imod_hpc.submit_python`) also need their input sent, and the
-  environment installed from the login node if compute nodes have no internet.
-* Large input that is used by many runs should be sent once and reused.
+* **Several clusters within one project.** A project may run on HAL8 today,
+  Snellius next month and an Azure VM for an ensemble, without changing its code.
+* **Snakemake workflows.** A workflow either runs on the workstation and sends single
+  build or run rules to a cluster, or runs as a whole on a cluster.
 
-This serves Snellius, a single Azure VM and any other Slurm cluster outside the
-Deltares network.
+Every cluster below lacks the shared drive (P:) that HAL8 has. imod-hpc hands files
+over through that drive, or copies them to a staging folder on it. A second way of
+exchanging files is needed first, and it has to fit both requirements.
+
+Several clusters in one project
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+#. **A cluster is a profile, and each profile has its own file exchange**:
+   ``[paths] exchange = "shared"`` (HAL8: through P:, as now) or ``"ssh"`` (pack the
+   folder, send it over the SSH connection as one compressed ``tar`` stream, run
+   there, fetch the results when the job is over). Choosing another cluster is
+   choosing another profile (``profile=``, ``--profile``); the project's code stays
+   the same.
+#. **Paths relative to the project.** Over SSH a folder goes to
+   ``[paths] remote_work`` / *project* / *the folder's path in the project*, where the
+   project is the folder with ``imod-hpc.toml``, ``pixi.toml`` or ``.git`` above it.
+   Folders next to each other in the project are next to each other on the cluster,
+   so a simulation that reads another one's output finds it.
+#. **The workstation is the hub.** The project folder on the workstation is the one
+   source of truth: results of cluster A reach cluster B by being fetched to the
+   project and sent on. Clusters often cannot reach each other.
+#. **Jobs are known by cluster and job id.** Job ids are unique on one cluster only.
+   A record per job on the workstation (cluster, local folder, cluster folder,
+   exchange) lets :meth:`imod_hpc.Job.from_id`, ``imod-hpc status``, ``log``, ``watch``
+   and a later fetch find a job of an earlier session on any cluster.
+#. **Dependencies across clusters are waited for by imod-hpc** (or by Snakemake,
+   below); Slurm dependencies stay within one cluster.
+#. **Settings per cluster** live in the project's ``imod-hpc.toml`` as
+   ``[profiles.<name>.*]``: account, partitions, modules, the MODFLOW 6 executable.
+   The constants of the run time estimate get a set per cluster, from a benchmark on
+   each.
+#. Later: a cache per cluster of large input used by many runs (sent once, by
+   content), and ``profile = "auto"`` choosing a cluster by queue, budget or cost.
+
+Snakemake
+~~~~~~~~~
+
+One Snakefile serves both ways of running:
+
+#. **A rule on a cluster, the workflow on the workstation.** A build or run rule calls
+   imod-hpc, which waits, fetches the results and returns the job's success as its
+   exit code, so Snakemake sees the rule's output files::
+
+       rule run_model:
+           input: "models/{scenario}/mfsim.nam"
+           output: "models/{scenario}/heads.hds"
+           resources: hpc_jobs=1
+           shell: "imod-hpc --profile {config[hpc]} submit models/{wildcards.scenario} --time auto --wait"
+
+   imod-hpc needs a firm contract on the command line for this: ``--wait`` blocks
+   and fetches, the exit code is not 0 on failure, Ctrl-C cancels the job, and a
+   rule that is started again while its job still runs (Snakemake was stopped) waits
+   for that job instead of submitting a second one. ``--resources hpc_jobs=N`` limits
+   the jobs at a time. Rules of one workflow can use different clusters this way,
+   through the workstation as the hub.
+#. **The whole workflow on a cluster.** imod-hpc sends the project, installs its
+   pixi environment there (as :func:`imod_hpc.submit_python` does), and starts a
+   small driver job that runs ``snakemake``. Inside it the same rules call imod-hpc,
+   which submits with the local executor; the rules keep ``time = "auto"``, the
+   resubmission after a timeout and the estimates. The results are fetched when the
+   driver is done. A driver job that runs out of time is submitted again; Snakemake
+   goes on where it stopped. Snakemake's own Slurm executor plugin remains an
+   alternative, without those features.
+
+Steps
+~~~~~
+
+#. ``[paths] exchange = "ssh"``, project-relative cluster folders and job records.
+   Tested on HAL8 alone, with two profiles for the same cluster: ``hal8`` (shared)
+   and one with ``exchange = "ssh"`` and a simulation on C:, used as two clusters in
+   one project.
+#. The command line contract for Snakemake rules, an example Snakefile, and a
+   workflow that uses both profiles.
+#. Python jobs over SSH (send the project, install the environment from the login
+   node if compute nodes have no internet), then the driver job for whole workflows.
+#. Profiles for Snellius and an Azure VM (below).
 
 SURF Snellius
 -------------

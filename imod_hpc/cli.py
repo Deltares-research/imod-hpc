@@ -177,6 +177,17 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("cancel", help="cancel a job")
     p.add_argument("job_id")
     p.add_argument("--config")
+    p = sub.add_parser(
+        "fetch",
+        help="bring the results of a job that is over to its folder (over ssh, staged)",
+    )
+    p.add_argument("job_id")
+    p.add_argument(
+        "--keep",
+        action="store_true",
+        help="keep the folder on the cluster, or the staging folder",
+    )
+    p.add_argument("--config")
 
     args = parser.parse_args(argv)
     if args.command == "profiles":
@@ -253,6 +264,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "cancel":
         cluster.cancel(args.job_id)
         return 0
+    if args.command == "fetch":
+        try:
+            job = Job.from_id(args.job_id, cluster)
+            job.fetch(remove_staging=not args.keep)
+        except (ValueError, JobFailed) as error:
+            print(error, file=sys.stderr)
+            return 1
+        return 0
 
     if args.command == "python":
         job = submit_python(
@@ -284,7 +303,7 @@ def main(argv: list[str] | None = None) -> int:
             after=args.after,
             **_settings(args),
         )
-    print(f"Submitted job {job.id} ({job.name}), log {job.log_path}")
+    print(f"Submitted job {job.id} ({job.name}), log {job.log_location}")
     if args.wait or args.follow:
         try:
             job.wait(follow=args.follow)

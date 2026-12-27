@@ -73,6 +73,9 @@ class FakeCluster(Cluster):
         self.reasons: dict[str, str] = {}
         self.submitted: dict[str, tuple[str, str]] = {}  # id: (name, workdir)
 
+    def _command(self, command: str) -> list[str]:
+        raise AssertionError(f"A test must not reach a real cluster: {command!r}")
+
     def run(self, command: str, check: bool = True, timeout: float | None = 120) -> str:
         self.commands.append(command)
         job = re.search(r"-j (\d+)", command)

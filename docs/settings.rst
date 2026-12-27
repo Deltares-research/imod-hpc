@@ -49,6 +49,20 @@ setting      default                                        meaning
                                                             elsewhere; empty: such models are refused
 ===========  =============================================  ==================================================
 
+For a cluster without the shared drive (see "Clusters without the shared drive" in
+:doc:`user_guide`):
+
+===============  ===================  ====================================================
+setting          default              meaning
+===============  ===================  ====================================================
+``exchange``     ``shared``           ``shared`` (through ``mounts`` and ``staging``) or
+                                      ``ssh`` (send the folder, fetch the results)
+``remote_work``  ``$HOME/imod-hpc``   with ``ssh``: folder on the cluster that runs are
+                                      sent to; ``$HOME`` and ``$USER`` of the cluster
+``keep_remote``  ``false``            with ``ssh``: keep the folder on the cluster after
+                                      the results are fetched
+===============  ===================  ====================================================
+
 ``[job]``
 
 ================  ========================  ============================================================

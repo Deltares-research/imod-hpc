@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import imod_hpc
-from imod_hpc import cli, jobs
+from imod_hpc import cli, exchange, jobs, records
 from imod_hpc import watch as watch_module
 from imod_hpc.tests.fakes import FakeCluster, write_simulation
 
@@ -91,7 +91,7 @@ def test_status_pending(shared):
 
 
 def test_progress_reads_the_end_of_a_long_log(shared, monkeypatch):
-    monkeypatch.setattr(jobs, "_TAIL_BYTES", 100)
+    monkeypatch.setattr(exchange, "_TAIL_BYTES", 100)
     folder = _simulation(shared / "run")
     job = imod_hpc.submit(folder, cluster=FakeCluster())
     job.log_path.write_text(SOLVING.format(2, 4) + "x" * 500 + "\n")
@@ -226,6 +226,8 @@ def test_watch_window(shared, monkeypatch):
 def test_from_id_finds_the_log(shared, monkeypatch):
     cluster = FakeCluster()
     job = imod_hpc.submit(_simulation(shared / "run"), cluster=cluster)
+    # a job submitted from another machine: no record here
+    records._path(cluster.config.cluster["host"], job.id).unlink()
     # a log in .imod-hpc, as Python jobs write it
     (job.local_dir / ".imod-hpc" / f"mine-{job.id}.out").write_text("in .imod-hpc\n")
     assert jobs.Job.from_id(job.id, cluster).log() == "in .imod-hpc"

@@ -2,11 +2,13 @@
 Submit work to Slurm and follow it: MODFLOW 6 simulations, shell commands and job
 scripts of your own.
 
-Files are exchanged through a shared drive (on Deltares workstations P: is /p on
-the cluster): the job script is written into the run folder, and the cluster reads
-and writes there. A folder that is not on the shared drive is copied to the
-``[paths] staging`` folder first, and the results are copied back when the job is
-over.
+Files are exchanged as ``[paths] exchange`` says (see :mod:`imod_hpc.exchange`):
+through a shared drive (on Deltares workstations P: is /p on the cluster), where
+the job script is written into the run folder and the cluster reads and writes
+there, or over ssh, where the folder is sent to the cluster and the results are
+fetched when the job is over. With the shared drive, a folder that is not on it is
+copied to the ``[paths] staging`` folder first, and the results are copied back
+when the job is over.
 """
 
 import dataclasses
@@ -18,9 +20,10 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from imod_hpc import jobscript, mf6, runtime
+from imod_hpc import exchange, jobscript, mf6, records, runtime
 from imod_hpc.cluster import FINAL_STATES, UNREACHABLE, Cluster, unreachable
 from imod_hpc.config import Config, load_config
+from imod_hpc.exchange import JOB_DIRECTORY, SharedFiles, SshFiles
 from imod_hpc.partitions import (
     Placement,
     check_time,
@@ -29,8 +32,6 @@ from imod_hpc.partitions import (
     time_in_days,
 )
 from imod_hpc.paths import to_local, to_remote
-
-JOB_DIRECTORY = ".imod-hpc"  # job scripts, inside the run folder
 
 
 class JobFailed(RuntimeError):
@@ -55,22 +56,6 @@ def remove_tree(path: Path, attempts: int = 5) -> bool:
             return True
         time.sleep(0.5 * (attempt + 1))
     return not path.exists()
-
-
-_TAIL_BYTES = 1 << 20
-
-
-def _progress(path: Path, directory: Path) -> float:
-    """Progress of a run from one log or listing, reading its end only if it can."""
-    if not path.is_file():
-        return 0.0
-    size = path.stat().st_size
-    with open(path, "rb") as f:
-        f.seek(max(0, size - _TAIL_BYTES))
-        text = f.read().decode(errors="replace")
-    if size > _TAIL_BYTES and not runtime.SOLVING.search(text):
-        text = path.read_text(errors="replace")
-    return runtime.progress(text, directory)
 
 
 def _hours_minutes(hours: float) -> str:
@@ -129,11 +114,15 @@ def _pause(seconds: float, tail: "_LogTail | None") -> None:
         left = end - time.monotonic()
         if left <= 0:
             return
-        time.sleep(min(2.0, left))
+        time.sleep(min(tail.job.files.tail_seconds, left))
 
 
 def _find_log(
-    job_id: str, name: str, local: Path, remote: PurePosixPath, cluster: Cluster
+    job_id: str,
+    name: str,
+    files: SharedFiles | SshFiles,
+    remote: PurePosixPath,
+    cluster: Cluster,
 ) -> str:
     """
     Return the log of a job relative to its folder (or absolute), with %j.
@@ -141,11 +130,9 @@ def _find_log(
     Looks in the folder and its .imod-hpc folder, where imod-hpc's Python jobs
     write theirs, else asks Slurm for the job's ``--output``.
     """
-    for folder in (local, local / JOB_DIRECTORY):
-        logs = sorted(folder.glob(f"*-{job_id}.out")) if folder.is_dir() else []
-        if logs:
-            found = logs[0].relative_to(local).as_posix()
-            return found[: -len(f"{job_id}.out")] + "%j.out"
+    logs = files.find([f"*-{job_id}.out", f"{JOB_DIRECTORY}/*-{job_id}.out"])
+    if logs:
+        return logs[0][: -len(f"{job_id}.out")] + "%j.out"
     out = cluster.run(f"sacct -j {job_id} -X -n -P -o StdOut", check=False)
     stdout = (out.strip().splitlines() or [""])[0].strip()
     if stdout:
@@ -167,29 +154,29 @@ class _LogTail:
 
     def __init__(self, job: "Job", lines: int = 0) -> None:
         self.job = job
-        self.path: Path | None = None
+        self.name: str | None = None
         self.offset = 0
         if lines:
             text = job.log(lines)
             if text:
                 print(text, flush=True)
-            self.path = job.log_path
-            self.offset = self.path.stat().st_size if self.path.is_file() else 0
+            self.name = job.log_file
+            found = job.files.read(self.name, 1 << 62)  # its size only
+            self.offset = found[0] if found else 0
 
     def print_new(self) -> None:
-        path = self.job.log_path  # changes when the job is resubmitted
-        if path != self.path:
-            self.path, self.offset = path, 0
-        if not path.is_file():
+        name = self.job.log_file  # changes when the job is resubmitted
+        if name != self.name:
+            self.name, self.offset = name, 0
+        found = self.job.files.read(name, self.offset)
+        if found is None:
             return
-        size = path.stat().st_size
-        if size < self.offset:
+        size, data = found
+        if size < self.offset:  # a new log: read it from the start next time
             self.offset = 0
-        if size == self.offset:
             return
-        with open(path, "rb") as f:
-            f.seek(self.offset)
-            data = f.read(size - self.offset)
+        if not data:
+            return
         # Leave a partial last line, or a split character, for the next call.
         end = data.rfind(b"\n") + 1
         if end == 0:
@@ -212,9 +199,10 @@ class Job:
         Job name.
     cluster : Cluster
     local_dir : Path
-        Folder the job runs in, as seen from this machine.
+        Folder the job runs in, as seen from this machine; with exchange "ssh"
+        the folder that was sent, where the results are fetched to.
     remote_dir : PurePosixPath
-        The same folder on the cluster.
+        The folder on the cluster.
     staged_from : Path, optional
         The original folder, if the run was copied to the staging folder.
     log_name : str
@@ -227,6 +215,11 @@ class Job:
         Jobs that wait for this job.
     history : list of tuple
         Earlier submissions of this job: (job id, final state, time limit).
+    exchange : str
+        How the files reach the cluster: "shared" or "ssh"
+        (:mod:`imod_hpc.exchange`).
+    fetched : bool
+        With exchange "ssh": whether the results were fetched.
 
     A job that is resubmitted (:meth:`resubmit`) keeps its Job object: ``id`` is
     the newest submission.
@@ -243,6 +236,8 @@ class Job:
     after: list["Job | str"] = field(default_factory=list, repr=False)
     dependents: list["Job"] = field(default_factory=list, repr=False)
     history: list[tuple[str, str, str]] = field(default_factory=list)
+    exchange: str = "shared"
+    fetched: bool = False
     _final_state: str | None = field(default=None, repr=False)
 
     def state(self) -> str:
@@ -264,15 +259,56 @@ class Job:
         return self.state() == "COMPLETED"
 
     @property
+    def files(self) -> SharedFiles | SshFiles:
+        """The files of the job's folder: on the cluster until they are fetched."""
+        kind = "shared" if self.fetched else self.exchange
+        return exchange.files(kind, self.cluster, self.local_dir, self.remote_dir)
+
+    @property
+    def log_file(self) -> str:
+        """The log, relative to the job's folder (or absolute)."""
+        return self.log_name.replace("%j", self.id)
+
+    @property
     def log_path(self) -> Path:
-        return self.local_dir / self.log_name.replace("%j", self.id)
+        """The log on this machine; with exchange "ssh" once it is fetched."""
+        return self.local_dir / self.log_file
+
+    @property
+    def log_location(self) -> str:
+        """Where the log is now: on this machine, or host:path on the cluster."""
+        if self.exchange == "ssh" and not self.fetched:
+            host = self.cluster.config.cluster["host"]
+            return f"{host}:{self.remote_dir / self.log_file}"
+        return str(self.log_path)
 
     def log(self, tail: int | None = 50) -> str:
         """Return the last lines of the log (all lines if ``tail`` is None)."""
-        if not self.log_path.is_file():
+        found = self.files.read(self.log_file)
+        if found is None:
             return ""
-        lines = self.log_path.read_text(errors="replace").splitlines()
+        lines = found[1].decode(errors="replace").splitlines()
         return "\n".join(lines[-tail:] if tail else lines)
+
+    def record(self) -> None:
+        """Keep a record of the job on this machine (:mod:`imod_hpc.records`)."""
+        records.save(
+            self.cluster.config.cluster["host"],
+            self.id,
+            {
+                "id": self.id,
+                "name": self.name,
+                "profile": self.cluster.config.profile,
+                "local_dir": str(self.local_dir),
+                "remote_dir": str(self.remote_dir),
+                "staged_from": str(self.staged_from) if self.staged_from else None,
+                "log_name": self.log_name,
+                "script": self.script,
+                "exchange": self.exchange,
+                "fetched": self.fetched,
+                "history": self.history,
+            },
+        )
 
     def cancel(self) -> None:
         """Cancel the job."""
@@ -324,15 +360,10 @@ class Job:
         # The screen output in the log is buffered and can be lost when the job
         # is killed; the simulation listing files are written as the run goes.
         # Listings older than the job script are from an earlier run.
-        submitted = (
-            (self.local_dir / self.script).stat().st_mtime if self.script else 0.0
+        texts = self.files.tails([self.log_file], "mfsim*.lst", self.script)
+        return max(
+            (runtime.progress(text, self.local_dir) for text in texts), default=0.0
         )
-        paths = [self.log_path] + [
-            path
-            for path in self.local_dir.glob("mfsim*.lst")
-            if path.stat().st_mtime >= submitted
-        ]
-        return max(_progress(path, self.local_dir) for path in paths)
 
     def _safe_progress(self) -> float | None:
         """Progress, or None if the simulation's files cannot be read."""
@@ -347,10 +378,39 @@ class Job:
         Return the Job of a job id, for example of a job submitted in an earlier
         Python session or on the command line.
 
-        The run folder comes from Slurm and must be on a drive this machine sees.
+        A job submitted from this machine is found from its record
+        (:mod:`imod_hpc.records`); another job's run folder comes from Slurm and
+        must be on a drive this machine sees.
         """
         runner = _cluster(cluster, {})
+        found = cls.from_record(job_id, runner)
+        if found is not None:
+            return found
         return cls.from_details(job_id, runner.details(job_id), runner)
+
+    @classmethod
+    def from_record(cls, job_id: str, cluster: Cluster) -> "Job | None":
+        """
+        Return the Job of a job submitted from this machine, from its record;
+        None if there is none.
+        """
+        record = records.load(cluster.config.cluster["host"], job_id)
+        if record is None:
+            return None
+        staged = record.get("staged_from")
+        return cls(
+            job_id,
+            record["name"],
+            cluster,
+            Path(record["local_dir"]),
+            PurePosixPath(record["remote_dir"]),
+            Path(staged) if staged else None,
+            record.get("log_name") or "slurm-%j.out",
+            record.get("script"),
+            history=[tuple(item) for item in record.get("history", [])],
+            exchange=record.get("exchange", "shared"),
+            fetched=bool(record.get("fetched")),
+        )
 
     @classmethod
     def from_details(
@@ -360,10 +420,14 @@ class Job:
         Return the Job of a job id from its :meth:`Cluster.details`, without
         asking the cluster again.
         """
+        found = cls.from_record(job_id, cluster)
+        if found is not None:
+            return found
         if not details:
             raise ValueError(f"The cluster does not know job {job_id}")
         runner = cluster
         remote = PurePosixPath(details["workdir"])
+        local: Path | None
         if runner.executor == "local":
             local = Path(details["workdir"])
         else:
@@ -374,7 +438,7 @@ class Job:
                 "sees ([paths] mounts)"
             )
         name = details["name"]
-        log_name = _find_log(job_id, name, local, remote, runner)
+        log_name = _find_log(job_id, name, SharedFiles(local), remote, runner)
         scripts = sorted(
             (local / JOB_DIRECTORY).glob(f"{jobscript.safe_name(name)}_*.sh")
         )
@@ -409,7 +473,12 @@ class Job:
             done = self._safe_progress()
             if done is not None:
                 rows.append(("progress", _describe_progress(done, self, details)))
-        rows += [("folder", str(self.local_dir)), ("log", str(self.log_path))]
+        rows.append(("folder", str(self.local_dir)))
+        if self.exchange == "ssh":
+            host = self.cluster.config.cluster["host"]
+            fetched = ", results fetched" if self.fetched else ""
+            rows.append(("cluster", f"{host}:{self.remote_dir}{fetched}"))
+        rows.append(("log", self.log_location))
         text += "".join(f"\n  {key + ':':10}{value}" for key, value in rows)
         tail = self.log(lines) if lines else ""
         if tail:
@@ -492,7 +561,14 @@ class Job:
             self._script_text(),
             flags=re.MULTILINE,
         )
-        relative = _write_script(self.local_dir, self.name, text)
+        relative = _put_script(
+            self.cluster,
+            self.exchange,
+            self.local_dir,
+            self.remote_dir,
+            self.name,
+            text,
+        )
         old_id, old_state, old_time = self.id, self.state(), self.time_limit or ""
         self.id = self.cluster.sbatch(
             f"{self.remote_dir}/{relative}",
@@ -502,6 +578,7 @@ class Job:
         self.script = relative
         self._final_state = None
         self.history.append((old_id, old_state, old_time))
+        self.record()
         print(
             f"imod-hpc: job {old_id} ({self.name}) ended {old_state} after {old_time}; "
             f"submitted again as job {self.id} with time {time}",
@@ -617,11 +694,11 @@ class Job:
                 print(f"imod-hpc: cancelling job {self.id}", flush=True)
                 self.cancel()
             raise
-        self.fetch()
+        self.fetch(verbose=verbose)
         if check and not self.ok:
             raise JobFailed(
-                f"Job {self.id} ({self.name}) ended {self.state()}, log {self.log_path}:\n"
-                f"{self.log(40)}"
+                f"Job {self.id} ({self.name}) ended {self.state()}, log "
+                f"{self.log_location}:\n{self.log(40)}"
             )
         return self
 
@@ -642,16 +719,51 @@ class Job:
         if check:
             failed = [p for p in self.after if isinstance(p, Job) and not p.ok]
             logs = "".join(
-                f"\nLog of job {p.id}, {p.log_path}:\n{p.log(20)}" for p in failed
+                f"\nLog of job {p.id}, {p.log_location}:\n{p.log(20)}" for p in failed
             )
             raise JobFailed(message + logs)
 
-    def fetch(self, remove_staging: bool = True) -> None:
+    def fetch(self, remove_staging: bool = True, verbose: bool = True) -> None:
         """
-        Copy the results of a staged run back to the original folder.
+        Bring the results to the original folder.
 
-        Does nothing for a run that was not staged.
+        A run sent over ssh: fetch the files the job wrote, then remove the folder
+        on the cluster, unless ``[paths] keep_remote`` is true or a job that is not
+        over yet waits for this one in the same folder. A staged run: copy the
+        staging folder back, and remove it. Does nothing for a run on the shared
+        drive, or one already fetched.
+
+        Parameters
+        ----------
+        remove_staging : bool, optional
+            Remove the staging folder, or the folder on the cluster, afterwards.
+        verbose : bool, optional
+            Print what was fetched.
         """
+        if self.exchange == "ssh":
+            if self.fetched:
+                return
+            if not self.done():
+                raise ValueError(
+                    f"Job {self.id} ({self.name}) is not over: fetch its results after it"
+                )
+            try:
+                exchange.fetch(self.cluster, self.remote_dir, self.local_dir, verbose)
+            except UNREACHABLE as error:
+                raise JobFailed(
+                    f"{error}\nThe results are still on the cluster: fetch them later "
+                    f"with job.fetch() or imod-hpc fetch {self.id}"
+                ) from error
+            self.fetched = True
+            busy = any(
+                job.remote_dir == self.remote_dir and not job.done()
+                for job in self.dependents
+            )
+            keep = self.cluster.config.paths.get("keep_remote", False)
+            if remove_staging and not keep and not busy:
+                exchange.remove(self.cluster, self.remote_dir)
+            self.record()
+            return
         if self.staged_from is None or not self.local_dir.exists():
             return
         shutil.copytree(self.local_dir, self.staged_from, dirs_exist_ok=True)
@@ -659,6 +771,7 @@ class Job:
             remove_tree(self.local_dir)
             self.local_dir = self.staged_from
             self.staged_from = None
+            self.record()
 
 
 def dependency(*jobs: Job | str | None, kind: str = "afterok") -> str | None:
@@ -710,13 +823,16 @@ def prepare_folder(
     """
     Make sure the cluster can see a folder.
 
+    With ``[paths] exchange = "ssh"`` the folder is sent to the cluster
+    (:func:`imod_hpc.exchange.send`).
+
     Parameters
     ----------
     folder : str or Path
     cluster : Cluster
     stage : bool, optional
         None: copy to the staging folder only if the cluster cannot see ``folder``.
-        True: always copy.
+        True: always copy. Not used with exchange "ssh".
 
     Returns
     -------
@@ -725,6 +841,10 @@ def prepare_folder(
     """
     # absolute, not resolve: resolve turns a mapped drive (P:) into its UNC path
     folder = Path(folder).absolute()
+    if exchange.kind(cluster) == "ssh":
+        if not folder.is_dir():
+            raise FileNotFoundError(f"Folder not found: {folder}")
+        return folder, exchange.send(folder, cluster), None
     remote = _remote(folder, cluster)
     if remote is not None and not stage:
         return folder, remote, None
@@ -754,6 +874,24 @@ def _write_script(local_dir: Path, name: str, text: str) -> str:
     with open(path, "w", newline="\n") as f:
         f.write(text)
     return f"{JOB_DIRECTORY}/{path.name}"
+
+
+def _put_script(
+    cluster: Cluster,
+    kind: str,
+    local_dir: Path,
+    remote_dir: PurePosixPath,
+    name: str,
+    text: str,
+) -> str:
+    """
+    Write a job script into the run folder, and with exchange "ssh" also into
+    the folder on the cluster; return its path relative to the folder.
+    """
+    relative = _write_script(local_dir, name, text)
+    if kind == "ssh":
+        exchange.upload(cluster, remote_dir, relative, text)
+    return relative
 
 
 def _cluster(cluster: Cluster | Config | None, settings: dict[str, Any]) -> Cluster:
@@ -808,17 +946,45 @@ def submit_script(
     Job
     """
     runner = _cluster(cluster, {})
-    local, remote, staged = prepare_folder(folder, runner, stage)
-    name = name or Path(folder).name
-    relative = _write_script(local, name, script)
-    job_id = runner.sbatch(f"{remote}/{relative}", str(remote), _dependency(after))
+    kind = exchange.kind(runner)
     parents: list[Job | str] = []
     if after is not None and not (isinstance(after, str) and ":" in after):
         parents = list(after) if isinstance(after, list) else [after]
-    job = Job(job_id, name, runner, local, remote, staged, log_name, relative, parents)
+    # Over ssh, a job after another in the same folder runs where that one runs:
+    # sending again would overwrite its files.
+    same = [
+        parent
+        for parent in parents
+        if isinstance(parent, Job)
+        and kind == "ssh"
+        and parent.exchange == "ssh"
+        and parent.cluster.config.cluster["host"] == runner.config.cluster["host"]
+        and parent.local_dir == Path(folder).absolute()
+        and not parent.fetched
+    ]
+    if same:
+        local, remote, staged = same[0].local_dir, same[0].remote_dir, None
+    else:
+        local, remote, staged = prepare_folder(folder, runner, stage)
+    name = name or Path(folder).name
+    relative = _put_script(runner, kind, local, remote, name, script)
+    job_id = runner.sbatch(f"{remote}/{relative}", str(remote), _dependency(after))
+    job = Job(
+        job_id,
+        name,
+        runner,
+        local,
+        remote,
+        staged,
+        log_name,
+        relative,
+        parents,
+        exchange=kind,
+    )
     for parent in parents:
         if isinstance(parent, Job):
             parent.dependents.append(job)
+    job.record()
     return job
 
 

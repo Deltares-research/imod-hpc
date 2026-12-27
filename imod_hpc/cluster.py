@@ -7,6 +7,7 @@ import shlex
 import shutil
 import subprocess
 import warnings
+from typing import Any
 
 from imod_hpc.config import Config, load_config
 from imod_hpc.partitions import TEST, Partition, parse_sinfo, partitions_from_config
@@ -26,7 +27,15 @@ FINAL_STATES = {
 }
 
 
-_KEYS = ("name", "state", "partition", "nodes", "cores", "elapsed", "limit")
+_KEYS: tuple[str, ...] = (
+    "name",
+    "state",
+    "partition",
+    "nodes",
+    "cores",
+    "elapsed",
+    "limit",
+)
 _KEYS += ("workdir", "reason", "start")
 _SQUEUE = "%j|%T|%P|%D|%C|%M|%l|%Z|%r|%S"
 _SACCT = "JobName,State,Partition,NNodes,NCPUS,Elapsed,Timelimit,WorkDir,Start"
@@ -125,6 +134,26 @@ class Cluster:
             message = result.stderr.strip() or result.stdout.strip()
             raise SlurmError(f"{command!r} failed ({result.returncode}):\n{message}")
         return result.stdout
+
+    def run_bytes(
+        self, command: str, timeout: float | None = 120
+    ) -> tuple[int, bytes, str]:
+        """
+        Run a shell command on the login node; return its exit code, its output
+        as bytes and its error output.
+        """
+        result = subprocess.run(
+            self._command(command), capture_output=True, timeout=timeout
+        )
+        return result.returncode, result.stdout, result.stderr.decode(errors="replace")
+
+    def process(self, command: str, **kwargs: Any) -> "subprocess.Popen[bytes]":
+        """
+        Start a shell command on the login node and return the process, for
+        streaming data to or from it (``stdin=subprocess.PIPE`` or
+        ``stdout=subprocess.PIPE``).
+        """
+        return subprocess.Popen(self._command(command), **kwargs)
 
     def sbatch(
         self,

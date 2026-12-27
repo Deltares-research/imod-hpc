@@ -19,6 +19,9 @@ Nothing is uploaded: the shared drive is the exchange. A folder outside it (for
 example on C:) is copied to the staging folder on P: first, and the results are
 copied back when the job is over (``[paths] staging``, see :doc:`settings`).
 
+A cluster without the shared drive (Snellius, a VM in Azure) gets the folder over
+ssh instead; see `Clusters without the shared drive`_.
+
 Which models
 ------------
 
@@ -131,9 +134,50 @@ Command line
     imod-hpc watch [job id ...] [--window]       all your jobs, refreshing; --window
                                                  in a new window (Windows)
     imod-hpc cancel <job id>
+    imod-hpc fetch <job id> [--keep]             bring the results home (over ssh, staged)
     imod-hpc config                              the settings in force, and their files
     imod-hpc profiles                            the available profiles
     imod-hpc --profile hal9 <command>            use a profile
+
+Clusters without the shared drive
+---------------------------------
+
+A cluster that cannot see P: gets the simulation folder over ssh. Choose it per
+profile with ``[paths] exchange = "ssh"``; a project can use several clusters, one
+profile each, and switch between them without changing its code:
+
+.. code-block:: toml
+
+    # imod-hpc.toml in the project
+    [profiles.other.cluster]
+    host = "login.example.org"
+    user = "jdoe"
+
+    [profiles.other.paths]
+    exchange = "ssh"
+    remote_work = "$HOME/imod-hpc"     # on the cluster
+
+.. code-block:: python
+
+    job = imod_hpc.submit("models/run1", cluster=imod_hpc.load_config(profile="other"))
+    job.wait()      # sends nothing more: fetches the results into models/run1
+
+1. ``submit`` sends the folder (one compressed stream) to ``remote_work`` /
+   *project* / *the folder's path in the project*, where the project is the
+   nearest folder above with ``imod-hpc.toml``, ``pixi.toml`` or ``.git``. Folders
+   next to each other in the project are next to each other on the cluster.
+2. While the job runs, ``status``, ``log``, ``watch`` and ``wait()`` read its log
+   and progress over ssh.
+3. When it is over, ``wait()`` fetches the files the job wrote into the folder, and
+   removes the folder on the cluster (``[paths] keep_remote = true`` keeps it). A
+   job submitted ``after`` another in the same folder runs in that folder on the
+   cluster, which stays until both are over.
+
+Results can also be fetched later, from another session: ``imod-hpc fetch <job
+id>`` or ``imod_hpc.Job.from_id(...).fetch()``. imod-hpc keeps a record of each job
+it submits in ``~/.imod-hpc/jobs``, by cluster and job id, so that it knows where
+a job's files are. Python jobs (:func:`imod_hpc.submit_python`) still need the
+shared drive.
 
 Parallel runs
 -------------

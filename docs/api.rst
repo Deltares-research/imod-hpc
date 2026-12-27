@@ -115,4 +115,11 @@ Lower level
    jobscript.module_lines
    jobscript.mf6_commands
    jobs.prepare_folder
+   exchange.kind
+   exchange.send
+   exchange.fetch
+   exchange.project_root
+   exchange.remote_relative
+   records.save
+   records.load
    jobs.remove_tree

@@ -184,6 +184,58 @@ def test_timeout_resubmit(root):
     assert imod_hpc.partitions.time_in_days(job.time_limit) * 24 * 60 > 1.5
 
 
+def _ssh_config(**settings):
+    """The same cluster as if it had no shared drive: files sent over ssh."""
+    return imod_hpc.load_config(
+        paths__exchange="ssh",
+        paths__remote_work="$HOME/imod-hpc-test",
+        **{**SETTINGS, **settings},
+    )
+
+
+@pytest.fixture
+def ssh_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A project on this machine (C:), out of the cluster's sight."""
+    project = tmp_path_factory.mktemp("ssh_project")
+    (project / "pixi.toml").write_text("[workspace]\n")
+    return project
+
+
+def test_ssh_equals_serial(jobs, ssh_project):
+    simulation = make_simulation()
+    simulation.write(ssh_project / "models" / "ssh")
+    job = imod_hpc.submit(simulation, cluster=_ssh_config())
+    assert job.exchange == "ssh"
+    assert str(job.remote_dir).endswith(f"/imod-hpc-test/{ssh_project.name}/models/ssh")
+    job.wait()
+    assert job.ok and job.fetched
+    folder = Path(simulation.directory)
+    assert "Normal termination" in (folder / "mfsim.lst").read_text()
+    assert (folder / job.log_file).is_file()
+    head, conc = results(simulation)
+    head_ref, conc_ref = results(jobs["serial"][0])
+    np.testing.assert_array_equal(head, head_ref)
+    np.testing.assert_array_equal(conc, conc_ref)
+    # the folder on the cluster is removed; the record knows the job
+    gone = job.cluster.run(f"test -d {job.remote_dir} && echo there || echo gone")
+    assert gone.strip() == "gone"
+    found = imod_hpc.Job.from_id(job.id, job.cluster)
+    assert found.fetched and found.local_dir == folder.absolute()
+
+
+def test_ssh_timeout_resubmit(ssh_project):
+    # As test_timeout_resubmit, sent over ssh: the new job script is sent too.
+    simulation = make_simulation("slow", nlay=10, nrow=200, ncol=300, nper=10)
+    simulation.write(ssh_project / "timeout", binary=True, validate=False)
+    job = imod_hpc.submit(simulation, cluster=_ssh_config(time="0-00:01:00"))
+    job.wait()
+    assert job.ok and job.fetched
+    assert [state for _, state, _ in job.history] == ["TIMEOUT"]
+    assert (Path(simulation.directory) / "slow.hds").is_file() or any(
+        Path(simulation.directory).rglob("*.hds")
+    )
+
+
 BUILD_PIXI = """[workspace]
 name = "imodhpc-build-test"
 channels = ["conda-forge"]
