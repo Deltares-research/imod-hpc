@@ -49,6 +49,21 @@ def mount_prefix(text: str | Path, mounts: dict[str, str]) -> str | None:
     return None
 
 
+def cluster_prefix(text: str | Path, mounts: dict[str, str]) -> str | None:
+    """
+    Return the cluster prefix of the mount a cluster path is in, None if none.
+
+    On the cluster itself (executor "local") scripts and projects have cluster
+    paths, such as ``/p/project/build.py``: those are on the shared drive too.
+    """
+    text = _normalize(text) + "/"
+    remotes = sorted({remote for _, remote in _mount_pairs(mounts)}, key=len)
+    for remote in reversed(remotes):  # longest first, so that nested mounts win
+        if text.startswith(remote):
+            return remote
+    return None
+
+
 def _mounted(text: str, mounts: dict[str, str]) -> str | None:
     """Return the cluster path of an absolute local path, None if not in a mount."""
     text = _normalize(text)

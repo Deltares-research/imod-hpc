@@ -31,7 +31,7 @@ from imod_hpc.jobs import (
     _remote,
     submit_script,
 )
-from imod_hpc.paths import _mounted, mount_prefix
+from imod_hpc.paths import _mounted, cluster_prefix, mount_prefix
 
 PLATFORM = "linux-64"  # the platform of the cluster
 
@@ -119,8 +119,8 @@ def check_project(manifest: str | Path) -> None:
 
 
 def _mount_root(path: Path, mounts: dict[str, str]) -> Path | None:
-    """The top folder of the mount a path is in."""
-    prefix = mount_prefix(path.as_posix(), mounts)
+    """The top folder of the mount a path (a local or a cluster path) is in."""
+    prefix = mount_prefix(path.as_posix(), mounts) or cluster_prefix(path, mounts)
     return Path(prefix) if prefix is not None else None
 
 

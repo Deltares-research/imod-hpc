@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from imod_hpc.config import load_config
-from imod_hpc.paths import _mounted
+from imod_hpc.paths import _mounted, cluster_prefix
 
 FAIL, WARN, INFO = "FAIL", "WARN", "INFO"
 
@@ -634,7 +634,11 @@ def check_script(
     except (FileNotFoundError, ValueError) as error:
         result.findings.append(Finding(FAIL, 0, str(error)))
     for what, path in (("script", script), ("project", manifest)):
-        if path is not None and _mounted(path.as_posix(), mounts) is None:
+        if path is None:
+            continue
+        # on the cluster itself the script has a cluster path (/p/...)
+        text = path.as_posix()
+        if _mounted(text, mounts) is None and cluster_prefix(text, mounts) is None:
             result.findings.append(
                 Finding(
                     FAIL,

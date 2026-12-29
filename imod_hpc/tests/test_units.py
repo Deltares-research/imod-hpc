@@ -130,6 +130,9 @@ def test_wildcard_mount():
     assert mount_prefix(unc, mounts) == "//storage012.directory.intra/"
     assert _mount_root(Path(unc), mounts) == Path("//storage012.directory.intra/")
     assert mount_prefix("C:/data", mounts) is None
+    # a cluster path, on the cluster itself
+    assert _mount_root(Path("/p/11200001-y/run"), mounts) == Path("/p/")
+    assert _mount_root(Path("/home/user/run"), mounts) is None
     # a star is one part of a path, not more
     assert to_remote("//storage1/x.directory.intra/y", mounts) is None
     # back to the drive letter, never to a pattern

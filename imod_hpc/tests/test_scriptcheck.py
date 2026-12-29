@@ -148,6 +148,18 @@ def test_check_project_problems(shared, tmp_path):
     assert any("syntax error" in m for m in _messages(check_script(syntax), FAIL))
 
 
+def test_cluster_paths_pass(shared):
+    # On the cluster itself the script has a cluster path: here the share is the
+    # cluster side of the mount.
+    script = _project(shared / "project")
+    _write(script, SIMPLE)
+    mounts = {"Q:/": shared.as_posix() + "/"}
+    report = check_script(script, mounts=mounts)
+    assert _messages(report, FAIL) == []
+    report = check_script(script, shared / "project", mounts=mounts)
+    assert _messages(report, FAIL) == []
+
+
 def test_plt_show_is_info(shared):
     script = _project(shared / "project")
     _write(script, "import matplotlib.pyplot as plt\nplt.show()\n")
